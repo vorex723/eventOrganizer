@@ -80,6 +80,24 @@ public class NotificationCommandServiceImpl implements NotificationCommandServic
     }
 
     @Override
+    public void notifyEventCancelled(UUID eventId, Collection<UUID> recipientIds, String eventName) {
+        NotificationTemplate notificationTemplate = notificationTemplateService.buildEventCancelled(eventName);
+
+        NotificationResourceReference resourceReference = NotificationResourceReference
+                .direct(
+                        NotificationResourceType.EVENT,
+                        eventId);
+
+        List<Notification> notifications = createNotifications(
+                recipientIds,
+                notificationTemplate,
+                resourceReference
+        );
+
+        createDeliveries(notifications);
+    }
+
+    @Override
     public void notifyNewEventFile(UUID eventId, UUID fileId, Collection<UUID> recipientIds, String uploaderFullName) {
         NotificationTemplate notificationTemplate = notificationTemplateService.buildNewEventFile(uploaderFullName);
 

@@ -480,6 +480,7 @@ public class TestConstants {
         public static final String EVENTS_URL = "/api/v1/events";
         public static final String EVENT_BY_ID_URL = "/api/v1/events/{eventId}";
         public static final String EVENT_ATTEND_URL = "/api/v1/events/{eventId}/attend";
+        public static final String EVENT_CANCEL_URL = "/api/v1/events/{eventId}/cancel";
         public static final String EVENT_ATTENDEES_URL = "/api/v1/events/{eventId}/attendees";
         public static final String EVENT_FILES_URL = "/api/v1/events/{eventId}/files";
         public static final String EVENT_FILE_BY_ID_URL = "/api/v1/events/{eventId}/files/{fileId}";
@@ -506,7 +507,9 @@ public class TestConstants {
         public static final String USER_CHANGE_PASSWORD_URL = "/api/v1/users/change-password";
         public static final String USER_CHANGE_EMAIL_URL = "/api/v1/users/change-email";
         public static final String CITY_BY_ID_URL = "/api/v1/cities/{cityId}";
+        public static final String CITY_EVENTS_URL = "/api/v1/cities/{cityId}/events";
         public static final String TAG_BY_NAME_URL = "/api/v1/tags/{tagName}";
+        public static final String TAG_EVENTS_URL = "/api/v1/tags/{tagName}/events";
     }
 
     public static class PaginationConstants {

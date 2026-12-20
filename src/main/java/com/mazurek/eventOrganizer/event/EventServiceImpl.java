@@ -9,6 +9,7 @@ import com.mazurek.eventOrganizer.event.dto.EventCreateDto;
 import com.mazurek.eventOrganizer.event.dto.EventAttendeePageDto;
 import com.mazurek.eventOrganizer.event.dto.EventDto;
 import com.mazurek.eventOrganizer.event.dto.EventOverviewPageDto;
+import com.mazurek.eventOrganizer.event.dto.EventUpdateDto;
 import com.mazurek.eventOrganizer.exception.event.*;
 import com.mazurek.eventOrganizer.notification.service.NotificationCommandService;
 import com.mazurek.eventOrganizer.tag.Tag;
@@ -46,11 +47,13 @@ public class EventServiceImpl implements EventService {
 
     @Override
     @Transactional
-    public EventOverviewPageDto getEvents(int pageNumber) {
+    public EventOverviewPageDto getEvents(int pageNumber, boolean upcomingEventsOnly) {
         PaginationUtils.requireValidPageNumber(pageNumber);
-        Page<Event> eventPage = eventRepository.findAll(eventPageRequest(pageNumber));
+        PageRequest pageRequest = eventPageRequest(pageNumber, Sort.Direction.ASC);
+        if (upcomingEventsOnly)
+            return new EventOverviewPageDto(eventRepository.findByStatusAndEventStartDateGreaterThan(EventStatus.SCHEDULED, clock.instant(), pageRequest));
 
-        return new EventOverviewPageDto(eventPage);
+        return new EventOverviewPageDto(eventRepository.findByStatus(EventStatus.SCHEDULED, pageRequest));
     }
 
     @Override
@@ -85,9 +88,9 @@ public class EventServiceImpl implements EventService {
         PaginationUtils.requireValidPageNumber(pageNumber);
         userRepository.findById(id).orElseThrow(UserNotFoundException::new);
         Instant now = clock.instant();
-        PageRequest pageRequest = eventPageRequest(pageNumber);
+        PageRequest pageRequest = eventPageRequest(pageNumber, Sort.Direction.DESC);
         if (upcomingEventsOnly)
-            return new EventOverviewPageDto(eventRepository.findUpcomingEventsByOwnerId(id, now, pageRequest));
+            return new EventOverviewPageDto(eventRepository.findUpcomingEventsByOwnerId(id, now, EventStatus.SCHEDULED, pageRequest));
 
         return new EventOverviewPageDto(eventRepository.findByOwnerId(id, pageRequest));
     }
@@ -98,29 +101,35 @@ public class EventServiceImpl implements EventService {
         PaginationUtils.requireValidPageNumber(pageNumber);
         UUID userId = authenticationService.getCurrentUserId();
         Instant now = clock.instant();
-        PageRequest pageRequest = eventPageRequest(pageNumber);
+        PageRequest pageRequest = eventPageRequest(pageNumber, Sort.Direction.DESC);
         if (upcomingEventsOnly)
-            return new EventOverviewPageDto(eventRepository.findUpcomingUserAttendingEventsByUserId(userId, now, pageRequest));
+            return new EventOverviewPageDto(eventRepository.findUpcomingUserAttendingEventsByUserId(userId, now, EventStatus.SCHEDULED, pageRequest));
 
         return new EventOverviewPageDto(eventRepository.findUserAttendingEventsByUserId(userId, pageRequest));
     }
 
     @Override
     @Transactional(readOnly = true)
-    public EventOverviewPageDto getCityEventsByCityId(UUID cityId, int pageNumber) {
+    public EventOverviewPageDto getCityEventsByCityId(UUID cityId, int pageNumber, boolean upcomingEventsOnly) {
         PaginationUtils.requireValidPageNumber(pageNumber);
         City city = cityService.getCityByIdOrThrow(cityId);
-        PageRequest pageRequest = eventPageRequest(pageNumber);
-        return new EventOverviewPageDto(eventRepository.findByCityId(city.getId(), pageRequest));
+        PageRequest pageRequest = eventPageRequest(pageNumber, Sort.Direction.ASC);
+        if (upcomingEventsOnly)
+            return new EventOverviewPageDto(eventRepository.findByCityIdAndStatusAndEventStartDateGreaterThan(city.getId(), EventStatus.SCHEDULED, clock.instant(), pageRequest));
+
+        return new EventOverviewPageDto(eventRepository.findByCityIdAndStatus(city.getId(), EventStatus.SCHEDULED, pageRequest));
     }
 
     @Override
     @Transactional(readOnly = true)
-    public EventOverviewPageDto getTagEventsByTagName(String tagName, int pageNumber) {
+    public EventOverviewPageDto getTagEventsByTagName(String tagName, int pageNumber, boolean upcomingEventsOnly) {
         PaginationUtils.requireValidPageNumber(pageNumber);
         Tag tag = tagService.getTagByNameOrThrow(tagName);
-        PageRequest pageRequest = eventPageRequest(pageNumber);
-        return new EventOverviewPageDto(eventRepository.findByTagId(tag.getId(), pageRequest));
+        PageRequest pageRequest = eventPageRequest(pageNumber, Sort.Direction.ASC);
+        if (upcomingEventsOnly)
+            return new EventOverviewPageDto(eventRepository.findByTagIdAndStatusAndEventStartDateGreaterThan(tag.getId(), EventStatus.SCHEDULED, clock.instant(), pageRequest));
+
+        return new EventOverviewPageDto(eventRepository.findByTagIdAndStatus(tag.getId(), EventStatus.SCHEDULED, pageRequest));
     }
 
 
@@ -153,14 +162,19 @@ public class EventServiceImpl implements EventService {
 
     @Override
     @Transactional
-    public EventDto updateEvent(EventCreateDto updatedEventDto, UUID eventId) throws RuntimeException {
+    public EventDto updateEvent(EventUpdateDto updatedEventDto, UUID eventId) throws RuntimeException {
         Event storedEvent = eventRepository.findByIdForUpdate(eventId).orElseThrow(EventNotFoundException::new);
         Instant now = clock.instant();
 
-        if (storedEvent.hadPlace(now))
-            throw new EventAlreadyHadPlaceException();
+        requireEventNotAlreadyStarted(storedEvent, now);
         if (!storedEvent.getOwner().equals(authenticationService.getCurrentUser()))
             throw new NotEventOwnerException();
+        requireEventNotCancelled(storedEvent);
+
+        Instant newStart = updatedEventDto.getEventStartDate().truncatedTo(ChronoUnit.MINUTES);
+        boolean startDateChanged = !newStart.equals(storedEvent.getEventStartDate());
+        if (startDateChanged && !newStart.isAfter(now.truncatedTo(ChronoUnit.MINUTES).plus(48, ChronoUnit.HOURS)))
+            throw new EventStartDateTooSoonException();
 
         storedEvent.setName(updatedEventDto.getName());
         storedEvent.setShortDescription(updatedEventDto.getShortDescription());
@@ -170,7 +184,7 @@ public class EventServiceImpl implements EventService {
                 && updatedEventDto.getMaxAttendees() < storedEvent.getAttendeeCount())
             throw new EventCapacityTooSmallException();
 
-        storedEvent.setEventStartDate(updatedEventDto.getEventStartDate().truncatedTo(ChronoUnit.MINUTES));
+        storedEvent.setEventStartDate(newStart);
         storedEvent.setMaxAttendees(updatedEventDto.getMaxAttendees());
         storedEvent.setLastUpdate(now);
         storedEvent.setCity(cityService.resolve(updatedEventDto.getCityExternalId()));
@@ -199,8 +213,8 @@ public class EventServiceImpl implements EventService {
         Event event = eventRepository.findByIdForUpdate(eventId)
                 .orElseThrow(EventNotFoundException::new);
 
-        if (event.hadPlace(clock.instant()))
-            throw new EventAlreadyHadPlaceException();
+        requireEventNotAlreadyStarted(event, clock.instant());
+        requireEventNotCancelled(event);
         User attendee = authenticationService.getCurrentUser();
 
         if (event.getOwner().equals(attendee))
@@ -223,8 +237,8 @@ public class EventServiceImpl implements EventService {
 
         Event event = eventRepository.findByIdForUpdate(eventId).orElseThrow(EventNotFoundException::new);
 
-        if (event.hadPlace(clock.instant()))
-            throw new EventAlreadyHadPlaceException();
+        requireEventNotAlreadyStarted(event, clock.instant());
+        requireEventNotCancelled(event);
         User attendee = authenticationService.getCurrentUser();
 
         if (event.getOwner().equals(attendee))
@@ -238,12 +252,43 @@ public class EventServiceImpl implements EventService {
         eventRepository.save(event);
     }
 
-    private Sort eventPageSort() {
-        return Sort.by("eventStartDate").descending().and(Sort.by("id").descending());
+    @Override
+    @Transactional
+    public void cancelEvent(UUID eventId) {
+        Event event = eventRepository.findByIdForUpdate(eventId).orElseThrow(EventNotFoundException::new);
+        Instant now = clock.instant();
+
+        requireEventNotAlreadyStarted(event, now);
+        if (!event.getOwner().equals(authenticationService.getCurrentUser()))
+            throw new NotEventOwnerException();
+        requireEventNotCancelled(event);
+
+        List<UUID> notificationRecipientIds = eventRepository.findAttendeeIdsByEventId(eventId);
+        String eventName = event.getName();
+
+        event.cancel(now);
+        eventRepository.save(event);
+
+        notificationCommandService.notifyEventCancelled(
+                eventId,
+                notificationRecipientIds,
+                eventName
+        );
     }
 
-    private PageRequest eventPageRequest(int pageNumber) {
-        return PaginationUtils.pageRequest(pageNumber, paginationProperties.getDefaultPageSize(), eventPageSort());
+    private PageRequest eventPageRequest(int pageNumber, Sort.Direction direction) {
+        Sort sort = Sort.by(direction, "eventStartDate").and(Sort.by(direction, "id"));
+        return PaginationUtils.pageRequest(pageNumber, paginationProperties.getDefaultPageSize(), sort);
+    }
+
+    private void requireEventNotAlreadyStarted(Event event, Instant now) {
+        if (event.hadPlace(now))
+            throw new EventAlreadyHadPlaceException();
+    }
+
+    private void requireEventNotCancelled(Event event) {
+        if (event.isCancelled())
+            throw new EventAlreadyCancelledException();
     }
 
 }

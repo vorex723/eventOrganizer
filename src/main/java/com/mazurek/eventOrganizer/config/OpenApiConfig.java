@@ -89,11 +89,13 @@ public class OpenApiConfig {
         if ((method == PathItem.HttpMethod.GET
                 && Set.of("/api/v1/cities/{cityId}", "/api/v1/cities/{cityId}/events",
                           "/api/v1/events/{eventId}").contains(path))
-                || (method == PathItem.HttpMethod.PUT && path.equals("/api/v1/events/{eventId}"))) {
+                || (method == PathItem.HttpMethod.PUT && path.equals("/api/v1/events/{eventId}"))
+                || (method == PathItem.HttpMethod.POST && path.equals("/api/v1/events/{eventId}/cancel"))) {
             addErrorResponse(responses, "404", "Requested city or event not found");
         }
         if ((method == PathItem.HttpMethod.POST && path.equals("/api/v1/auth/register"))
-                || (method == PathItem.HttpMethod.PUT && path.equals("/api/v1/events/{eventId}"))) {
+                || (method == PathItem.HttpMethod.PUT && path.equals("/api/v1/events/{eventId}"))
+                || (method == PathItem.HttpMethod.POST && path.equals("/api/v1/events/{eventId}/cancel"))) {
             addErrorResponse(responses, "409", "Request conflicts with the current account or event state");
         }
     }

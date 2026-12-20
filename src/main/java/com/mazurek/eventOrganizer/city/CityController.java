@@ -26,8 +26,10 @@ public class CityController {
 
     @GetMapping("/{cityId}/events")
     public ResponseEntity<EventOverviewPageDto> getCityEvents(
-            @PathVariable UUID cityId, @RequestParam(name = "page", defaultValue = "0") int page) {
-        return ResponseEntity.ok(eventService.getCityEventsByCityId(cityId, page));
+            @PathVariable UUID cityId,
+            @RequestParam(name = "page", defaultValue = "0") int page,
+            @RequestParam(name = "upcoming", defaultValue = "true", required = false) boolean upcomingEventsOnly) {
+        return ResponseEntity.ok(eventService.getCityEventsByCityId(cityId, page, upcomingEventsOnly));
     }
 
     @GetMapping("/{cityId}")

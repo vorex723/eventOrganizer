@@ -18,6 +18,9 @@ public class NotificationTemplateServiceImpl implements NotificationTemplateServ
     private static final String EVENT_UPDATE_TITLE = "Event updated";
     private static final String EVENT_UPDATE_BODY = "The event \"%s\" has been updated.";
 
+    private static final String EVENT_CANCELLED_TITLE = "Event cancelled";
+    private static final String EVENT_CANCELLED_BODY = "The event \"%s\" has been cancelled.";
+
     private static final String NEW_EVENT_FILE_TITLE = "New event file";
     private static final String NEW_EVENT_FILE_BODY = "%s uploaded a new file to the event.";
 
@@ -53,6 +56,15 @@ public class NotificationTemplateServiceImpl implements NotificationTemplateServ
         return buildTemplate(
                 EVENT_UPDATE_TITLE,
                 EVENT_UPDATE_BODY,
+                eventName
+        );
+    }
+
+    @Override
+    public NotificationTemplate buildEventCancelled(String eventName) {
+        return buildTemplate(
+                EVENT_CANCELLED_TITLE,
+                EVENT_CANCELLED_BODY,
                 eventName
         );
     }

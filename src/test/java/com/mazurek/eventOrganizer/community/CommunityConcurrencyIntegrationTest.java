@@ -7,7 +7,7 @@ import com.mazurek.eventOrganizer.city.CityServiceImpl;
 import com.mazurek.eventOrganizer.event.Event;
 import com.mazurek.eventOrganizer.event.EventRepository;
 import com.mazurek.eventOrganizer.event.EventService;
-import com.mazurek.eventOrganizer.event.dto.EventCreateDto;
+import com.mazurek.eventOrganizer.event.dto.EventUpdateDto;
 import com.mazurek.eventOrganizer.exception.event.EventCapacityReachedException;
 import com.mazurek.eventOrganizer.exception.event.EventCapacityTooSmallException;
 import com.mazurek.eventOrganizer.file.File;
@@ -23,7 +23,7 @@ import com.mazurek.eventOrganizer.testData.TestDataInitializer;
 import com.mazurek.eventOrganizer.testData.builders.FileTestBuilder;
 import com.mazurek.eventOrganizer.testData.builders.JwtUserDetailsTestBuilder;
 import com.mazurek.eventOrganizer.testData.builders.UserTestBuilder;
-import com.mazurek.eventOrganizer.testData.builders.dto.EventCreateDtoTestBuilder;
+import com.mazurek.eventOrganizer.testData.builders.dto.EventUpdateDtoTestBuilder;
 import com.mazurek.eventOrganizer.testData.builders.dto.FileUploadDtoTestBuilder;
 import com.mazurek.eventOrganizer.testData.builders.dto.MultipartFileTestBuilder;
 import com.mazurek.eventOrganizer.user.User;
@@ -180,7 +180,7 @@ class CommunityConcurrencyIntegrationTest {
         eventRepository.saveAndFlush(originalEvent);
         Integer originalCapacity = originalEvent.getMaxAttendees();
         List<String> originalTags = eventTagNames(eventId);
-        EventCreateDto update = EventCreateDtoTestBuilder.updatedEvent()
+        EventUpdateDto update = EventUpdateDtoTestBuilder.updatedEvent()
                 .maxAttendees(1)
                 .build();
 
@@ -290,7 +290,7 @@ class CommunityConcurrencyIntegrationTest {
         }
     }
 
-    private boolean updateAs(User owner, UUID eventId, EventCreateDto update) {
+    private boolean updateAs(User owner, UUID eventId, EventUpdateDto update) {
         try {
             authenticate(owner);
             eventService.updateEvent(update, eventId);

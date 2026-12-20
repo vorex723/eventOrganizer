@@ -5,7 +5,7 @@
 	<parent>
 		<groupId>org.springframework.boot</groupId>
 		<artifactId>spring-boot-starter-parent</artifactId>
-		<version>4.0.5</version>
+		<version>4.2.1</version>
 		<relativePath/> <!-- lookup parent from repository -->
 	</parent>
 	<groupId>com.mazurek</groupId>
@@ -15,12 +15,12 @@
 	<description>REST API for event management, community features and notifications</description>
 	<properties>
 		<java.version>21</java.version>
-		<maven-compiler-plugin.version>3.15.0</maven-compiler-plugin.version>
+		<maven-compiler-plugin.version>3.16.0</maven-compiler-plugin.version>
 		<jjwt.version>0.13.0</jjwt.version>
-		<tika.version>3.3.0</tika.version>
-		<springdoc.version>3.0.2</springdoc.version>
-		<firebase-admin.version>9.10.0</firebase-admin.version>
-		<wiremock.version>3.13.2</wiremock.version>
+		<tika.version>4.3.0</tika.version>
+		<springdoc.version>3.3.0</springdoc.version>
+		<firebase-admin.version>9.12.0</firebase-admin.version>
+		<wiremock.version>3.13.3</wiremock.version>
 		<excludedGroups>external</excludedGroups>
 	</properties>
 	<dependencies>

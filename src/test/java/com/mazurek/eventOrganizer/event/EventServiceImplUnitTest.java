@@ -4,7 +4,9 @@ import com.mazurek.eventOrganizer.auth.AuthenticationService;
 import com.mazurek.eventOrganizer.city.City;
 import com.mazurek.eventOrganizer.city.CityServiceImpl;
 import com.mazurek.eventOrganizer.config.properties.PaginationProperties;
+import com.mazurek.eventOrganizer.event.EventStatus;
 import com.mazurek.eventOrganizer.event.dto.EventCreateDto;
+import com.mazurek.eventOrganizer.event.dto.EventUpdateDto;
 import com.mazurek.eventOrganizer.event.dto.EventAttendeePageDto;
 import com.mazurek.eventOrganizer.event.dto.EventDto;
 import com.mazurek.eventOrganizer.event.dto.EventOverviewPageDto;
@@ -16,6 +18,7 @@ import com.mazurek.eventOrganizer.tag.Tag;
 import com.mazurek.eventOrganizer.tag.TagService;
 import com.mazurek.eventOrganizer.testData.builders.*;
 import com.mazurek.eventOrganizer.testData.builders.dto.EventCreateDtoTestBuilder;
+import com.mazurek.eventOrganizer.testData.builders.dto.EventUpdateDtoTestBuilder;
 import com.mazurek.eventOrganizer.user.User;
 import com.mazurek.eventOrganizer.user.UserRepository;
 import com.mazurek.eventOrganizer.exception.user.UserNotFoundException;
@@ -75,7 +78,7 @@ class EventServiceImplUnitTest {
     private City cityWarsaw;
 
     private EventCreateDto eventCreateDto;
-    private EventCreateDto updatedEventDto;
+    private EventUpdateDto updatedEventDto;
 
     private Optional<Event> eventOptional;
 
@@ -267,8 +270,8 @@ class EventServiceImplUnitTest {
     class GetEventsTests {
 
         @Test
-        @DisplayName("When getting events should use page number and default page size in repository query")
-        public void whenGettingEventsShouldUsePageNumberAndDefaultPageSizeInRepositoryQuery() {
+        @DisplayName("When getting upcoming events should use upcoming scheduled query with ascending discovery sort")
+        public void whenGettingUpcomingEventsShouldUseUpcomingScheduledQueryWithAscendingDiscoverySort() {
             when(paginationProperties.getDefaultPageSize()).thenReturn(PaginationConstants.DEFAULT_PAGE_SIZE);
             int pageNumber = 1;
             Page<Event> eventPage = new PageImpl<>(
@@ -276,17 +279,20 @@ class EventServiceImplUnitTest {
                     PageRequest.of(pageNumber, PaginationConstants.DEFAULT_PAGE_SIZE),
                     21
             );
-            when(eventRepository.findAll(any(Pageable.class))).thenReturn(eventPage);
+            when(eventRepository.findByStatusAndEventStartDateGreaterThan(eq(EventStatus.SCHEDULED), eq(TimeConstants.NOW), any(Pageable.class)))
+                    .thenReturn(eventPage);
 
-            eventService.getEvents(pageNumber);
+            eventService.getEvents(pageNumber, true);
 
             ArgumentCaptor<Pageable> pageableCaptor = ArgumentCaptor.forClass(Pageable.class);
-            verify(eventRepository, times(1)).findAll(pageableCaptor.capture());
+            verify(eventRepository, times(1))
+                    .findByStatusAndEventStartDateGreaterThan(eq(EventStatus.SCHEDULED), eq(TimeConstants.NOW), pageableCaptor.capture());
+            verify(eventRepository, never()).findByStatus(any(EventStatus.class), any(Pageable.class));
             Pageable capturedPageable = pageableCaptor.getValue();
 
             assertThat(capturedPageable).isNotNull();
             assertThat(capturedPageable.getSort()).containsExactly(
-                    Sort.Order.desc("eventStartDate"), Sort.Order.desc("id"));
+                    Sort.Order.asc("eventStartDate"), Sort.Order.asc("id"));
             SoftAssertions.assertSoftly(softly -> {
                 softly.assertThat(capturedPageable.getPageNumber()).isEqualTo(pageNumber);
                 softly.assertThat(capturedPageable.getPageSize()).isEqualTo(PaginationConstants.DEFAULT_PAGE_SIZE);
@@ -296,13 +302,35 @@ class EventServiceImplUnitTest {
         }
 
         @Test
+        @DisplayName("When getting all events should use scheduled-only query with ascending discovery sort")
+        public void whenGettingAllEventsShouldUseScheduledOnlyQueryWithAscendingDiscoverySort() {
+            when(paginationProperties.getDefaultPageSize()).thenReturn(PaginationConstants.DEFAULT_PAGE_SIZE);
+            Page<Event> eventPage = new PageImpl<>(
+                    List.of(event),
+                    PageRequest.of(PaginationConstants.PAGE_ZERO, PaginationConstants.DEFAULT_PAGE_SIZE),
+                    1
+            );
+            when(eventRepository.findByStatus(eq(EventStatus.SCHEDULED), any(Pageable.class))).thenReturn(eventPage);
+
+            EventOverviewPageDto result = eventService.getEvents(PaginationConstants.PAGE_ZERO, false);
+
+            assertThat(result.getEvents()).hasSize(1);
+            ArgumentCaptor<Pageable> pageableCaptor = ArgumentCaptor.forClass(Pageable.class);
+            verify(eventRepository, times(1)).findByStatus(eq(EventStatus.SCHEDULED), pageableCaptor.capture());
+            verify(eventRepository, never())
+                    .findByStatusAndEventStartDateGreaterThan(any(EventStatus.class), any(Instant.class), any(Pageable.class));
+            assertThat(pageableCaptor.getValue().getSort()).containsExactly(
+                    Sort.Order.asc("eventStartDate"), Sort.Order.asc("id"));
+        }
+
+        @Test
         @DisplayName("When getting events should return empty page if requested page is empty")
         public void whenGettingEventsShouldReturnEmptyPageIfRequestedPageIsEmpty() {
             when(paginationProperties.getDefaultPageSize()).thenReturn(PaginationConstants.DEFAULT_PAGE_SIZE);
-            when(eventRepository.findAll(any(Pageable.class)))
+            when(eventRepository.findByStatus(eq(EventStatus.SCHEDULED), any(Pageable.class)))
                     .thenReturn(Page.empty(PageRequest.of(PaginationConstants.PAGE_ZERO, PaginationConstants.DEFAULT_PAGE_SIZE)));
 
-            EventOverviewPageDto result = eventService.getEvents(PaginationConstants.PAGE_ZERO);
+            EventOverviewPageDto result = eventService.getEvents(PaginationConstants.PAGE_ZERO, false);
 
             SoftAssertions.assertSoftly(softly -> {
                 softly.assertThat(result.getEvents()).isEmpty();
@@ -317,10 +345,123 @@ class EventServiceImplUnitTest {
         @Test
         @DisplayName("When getting events should throw InvalidPageNumberException if page number is below zero")
         public void whenGettingEventsShouldThrowInvalidPageNumberExceptionIfPageNumberIsBelowZero() {
-            assertThatThrownBy(() -> eventService.getEvents(PaginationConstants.PAGE_MINUS_ONE))
+            assertThatThrownBy(() -> eventService.getEvents(PaginationConstants.PAGE_MINUS_ONE, true))
                     .isInstanceOf(InvalidPageNumberException.class);
 
-            verify(eventRepository, never()).findAll(any(Pageable.class));
+            verify(eventRepository, never()).findByStatus(any(EventStatus.class), any(Pageable.class));
+            verify(eventRepository, never())
+                    .findByStatusAndEventStartDateGreaterThan(any(EventStatus.class), any(Instant.class), any(Pageable.class));
+        }
+    }
+
+    @Nested
+    @DisplayName("Get city and tag events tests:")
+    class CityAndTagEventsTests {
+
+        @Test
+        @DisplayName("When getting upcoming city events should use upcoming scheduled city query")
+        public void whenGettingUpcomingCityEventsShouldUseUpcomingScheduledCityQuery() {
+            when(paginationProperties.getDefaultPageSize()).thenReturn(PaginationConstants.DEFAULT_PAGE_SIZE);
+            when(cityService.getCityByIdOrThrow(CitiesConstants.WARSAW_ID)).thenReturn(cityWarsaw);
+            when(eventRepository.findByCityIdAndStatusAndEventStartDateGreaterThan(
+                    eq(cityWarsaw.getId()), eq(EventStatus.SCHEDULED), eq(TimeConstants.NOW), any(Pageable.class)))
+                    .thenReturn(new PageImpl<>(List.of(event)));
+
+            EventOverviewPageDto result = eventService.getCityEventsByCityId(CitiesConstants.WARSAW_ID, PaginationConstants.PAGE_ZERO, true);
+
+            assertThat(result.getEvents()).hasSize(1);
+            verify(eventRepository, times(1)).findByCityIdAndStatusAndEventStartDateGreaterThan(
+                    eq(cityWarsaw.getId()), eq(EventStatus.SCHEDULED), eq(TimeConstants.NOW), any(Pageable.class));
+            verify(eventRepository, never()).findByCityIdAndStatus(any(UUID.class), any(EventStatus.class), any(Pageable.class));
+        }
+
+        @Test
+        @DisplayName("When getting all city events should use scheduled-only city query")
+        public void whenGettingAllCityEventsShouldUseScheduledOnlyCityQuery() {
+            when(paginationProperties.getDefaultPageSize()).thenReturn(PaginationConstants.DEFAULT_PAGE_SIZE);
+            when(cityService.getCityByIdOrThrow(CitiesConstants.WARSAW_ID)).thenReturn(cityWarsaw);
+            when(eventRepository.findByCityIdAndStatus(eq(cityWarsaw.getId()), eq(EventStatus.SCHEDULED), any(Pageable.class)))
+                    .thenReturn(new PageImpl<>(List.of(event)));
+
+            EventOverviewPageDto result = eventService.getCityEventsByCityId(CitiesConstants.WARSAW_ID, PaginationConstants.PAGE_ZERO, false);
+
+            assertThat(result.getEvents()).hasSize(1);
+            verify(eventRepository, times(1)).findByCityIdAndStatus(eq(cityWarsaw.getId()), eq(EventStatus.SCHEDULED), any(Pageable.class));
+            verify(eventRepository, never())
+                    .findByCityIdAndStatusAndEventStartDateGreaterThan(any(UUID.class), any(EventStatus.class), any(Instant.class), any(Pageable.class));
+        }
+
+        @Test
+        @DisplayName("When getting upcoming tag events should use upcoming scheduled tag query")
+        public void whenGettingUpcomingTagEventsShouldUseUpcomingScheduledTagQuery() {
+            when(paginationProperties.getDefaultPageSize()).thenReturn(PaginationConstants.DEFAULT_PAGE_SIZE);
+            when(tagService.getTagByNameOrThrow(TagConstants.FIRST_TAG_NAME)).thenReturn(tagOne);
+            when(eventRepository.findByTagIdAndStatusAndEventStartDateGreaterThan(
+                    eq(tagOne.getId()), eq(EventStatus.SCHEDULED), eq(TimeConstants.NOW), any(Pageable.class)))
+                    .thenReturn(new PageImpl<>(List.of(event)));
+
+            EventOverviewPageDto result = eventService.getTagEventsByTagName(TagConstants.FIRST_TAG_NAME, PaginationConstants.PAGE_ZERO, true);
+
+            assertThat(result.getEvents()).hasSize(1);
+            verify(eventRepository, times(1)).findByTagIdAndStatusAndEventStartDateGreaterThan(
+                    eq(tagOne.getId()), eq(EventStatus.SCHEDULED), eq(TimeConstants.NOW), any(Pageable.class));
+            verify(eventRepository, never()).findByTagIdAndStatus(any(UUID.class), any(EventStatus.class), any(Pageable.class));
+        }
+
+        @Test
+        @DisplayName("When getting all tag events should use scheduled-only tag query")
+        public void whenGettingAllTagEventsShouldUseScheduledOnlyTagQuery() {
+            when(paginationProperties.getDefaultPageSize()).thenReturn(PaginationConstants.DEFAULT_PAGE_SIZE);
+            when(tagService.getTagByNameOrThrow(TagConstants.FIRST_TAG_NAME)).thenReturn(tagOne);
+            when(eventRepository.findByTagIdAndStatus(eq(tagOne.getId()), eq(EventStatus.SCHEDULED), any(Pageable.class)))
+                    .thenReturn(new PageImpl<>(List.of(event)));
+
+            EventOverviewPageDto result = eventService.getTagEventsByTagName(TagConstants.FIRST_TAG_NAME, PaginationConstants.PAGE_ZERO, false);
+
+            assertThat(result.getEvents()).hasSize(1);
+            verify(eventRepository, times(1)).findByTagIdAndStatus(eq(tagOne.getId()), eq(EventStatus.SCHEDULED), any(Pageable.class));
+            verify(eventRepository, never())
+                    .findByTagIdAndStatusAndEventStartDateGreaterThan(any(UUID.class), any(EventStatus.class), any(Instant.class), any(Pageable.class));
+        }
+
+        @Test
+        @DisplayName("When getting all city events should include past events soonest first and exclude cancelled events")
+        public void whenGettingAllCityEventsShouldIncludePastEventsSoonestFirstAndExcludeCancelledEvents() {
+            when(paginationProperties.getDefaultPageSize()).thenReturn(PaginationConstants.DEFAULT_PAGE_SIZE);
+            when(cityService.getCityByIdOrThrow(CitiesConstants.WARSAW_ID)).thenReturn(cityWarsaw);
+            Event pastEvent = EventTestBuilder.firstEvent().eventStartDate(TimeConstants.ONE_WEEK_AGO).build();
+            Event upcomingEvent = EventTestBuilder.secondEvent().build();
+            when(eventRepository.findByCityIdAndStatus(eq(cityWarsaw.getId()), eq(EventStatus.SCHEDULED), any(Pageable.class)))
+                    .thenReturn(new PageImpl<>(List.of(pastEvent, upcomingEvent)));
+
+            EventOverviewPageDto result = eventService.getCityEventsByCityId(CitiesConstants.WARSAW_ID, PaginationConstants.PAGE_ZERO, false);
+
+            assertThat(result.getEvents()).extracting("id")
+                    .containsExactly(pastEvent.getId(), upcomingEvent.getId());
+            ArgumentCaptor<Pageable> pageRequestCaptor = ArgumentCaptor.forClass(Pageable.class);
+            verify(eventRepository, times(1)).findByCityIdAndStatus(eq(cityWarsaw.getId()), eq(EventStatus.SCHEDULED), pageRequestCaptor.capture());
+            assertThat(pageRequestCaptor.getValue().getSort())
+                    .isEqualTo(Sort.by("eventStartDate").ascending().and(Sort.by("id").ascending()));
+        }
+
+        @Test
+        @DisplayName("When getting all tag events should include past events soonest first and exclude cancelled events")
+        public void whenGettingAllTagEventsShouldIncludePastEventsSoonestFirstAndExcludeCancelledEvents() {
+            when(paginationProperties.getDefaultPageSize()).thenReturn(PaginationConstants.DEFAULT_PAGE_SIZE);
+            when(tagService.getTagByNameOrThrow(TagConstants.FIRST_TAG_NAME)).thenReturn(tagOne);
+            Event pastEvent = EventTestBuilder.firstEvent().eventStartDate(TimeConstants.ONE_WEEK_AGO).build();
+            Event upcomingEvent = EventTestBuilder.secondEvent().build();
+            when(eventRepository.findByTagIdAndStatus(eq(tagOne.getId()), eq(EventStatus.SCHEDULED), any(Pageable.class)))
+                    .thenReturn(new PageImpl<>(List.of(pastEvent, upcomingEvent)));
+
+            EventOverviewPageDto result = eventService.getTagEventsByTagName(TagConstants.FIRST_TAG_NAME, PaginationConstants.PAGE_ZERO, false);
+
+            assertThat(result.getEvents()).extracting("id")
+                    .containsExactly(pastEvent.getId(), upcomingEvent.getId());
+            ArgumentCaptor<Pageable> pageRequestCaptor = ArgumentCaptor.forClass(Pageable.class);
+            verify(eventRepository, times(1)).findByTagIdAndStatus(eq(tagOne.getId()), eq(EventStatus.SCHEDULED), pageRequestCaptor.capture());
+            assertThat(pageRequestCaptor.getValue().getSort())
+                    .isEqualTo(Sort.by("eventStartDate").ascending().and(Sort.by("id").ascending()));
         }
     }
 
@@ -338,7 +479,7 @@ class EventServiceImplUnitTest {
                     1
             );
             when(userRepository.findById(UserConstants.FIRST_USER_ID)).thenReturn(Optional.of(firstUser));
-            when(eventRepository.findUpcomingEventsByOwnerId(eq(UserConstants.FIRST_USER_ID), eq(TimeConstants.NOW), any(Pageable.class)))
+            when(eventRepository.findUpcomingEventsByOwnerId(eq(UserConstants.FIRST_USER_ID), eq(TimeConstants.NOW), eq(EventStatus.SCHEDULED), any(Pageable.class)))
                     .thenReturn(eventPage);
 
             EventOverviewPageDto result = eventService.getUserEventsByUserId(UserConstants.FIRST_USER_ID, 0, true);
@@ -347,7 +488,7 @@ class EventServiceImplUnitTest {
             assertThat(result.getEvents().getFirst().getTimeZone()).isEqualTo(event.getCity().getTimeZoneId());
             verify(userRepository, times(1)).findById(UserConstants.FIRST_USER_ID);
             verify(eventRepository, times(1))
-                    .findUpcomingEventsByOwnerId(eq(UserConstants.FIRST_USER_ID), eq(TimeConstants.NOW), any(Pageable.class));
+                    .findUpcomingEventsByOwnerId(eq(UserConstants.FIRST_USER_ID), eq(TimeConstants.NOW), eq(EventStatus.SCHEDULED), any(Pageable.class));
             verify(eventRepository, never())
                     .findByOwnerId(eq(UserConstants.FIRST_USER_ID), any(Pageable.class));
         }
@@ -372,7 +513,7 @@ class EventServiceImplUnitTest {
             verify(eventRepository, times(1))
                     .findByOwnerId(eq(UserConstants.FIRST_USER_ID), any(Pageable.class));
             verify(eventRepository, never())
-                    .findUpcomingEventsByOwnerId(eq(UserConstants.FIRST_USER_ID), any(Instant.class), any(Pageable.class));
+                    .findUpcomingEventsByOwnerId(eq(UserConstants.FIRST_USER_ID), any(Instant.class), any(EventStatus.class), any(Pageable.class));
         }
 
         @Test
@@ -385,7 +526,7 @@ class EventServiceImplUnitTest {
                     1
             );
             when(authenticationService.getCurrentUserId()).thenReturn(UserConstants.FIRST_USER_ID);
-            when(eventRepository.findUpcomingUserAttendingEventsByUserId(eq(UserConstants.FIRST_USER_ID), eq(TimeConstants.NOW), any(Pageable.class)))
+            when(eventRepository.findUpcomingUserAttendingEventsByUserId(eq(UserConstants.FIRST_USER_ID), eq(TimeConstants.NOW), eq(EventStatus.SCHEDULED), any(Pageable.class)))
                     .thenReturn(eventPage);
 
             EventOverviewPageDto result = eventService.getCurrentUserAttendingEvents(0, true);
@@ -393,7 +534,7 @@ class EventServiceImplUnitTest {
             assertThat(result.getEvents()).hasSize(1);
             verify(authenticationService, times(1)).getCurrentUserId();
             verify(eventRepository, times(1))
-                    .findUpcomingUserAttendingEventsByUserId(eq(UserConstants.FIRST_USER_ID), eq(TimeConstants.NOW), any(Pageable.class));
+                    .findUpcomingUserAttendingEventsByUserId(eq(UserConstants.FIRST_USER_ID), eq(TimeConstants.NOW), eq(EventStatus.SCHEDULED), any(Pageable.class));
             verify(eventRepository, never())
                     .findUserAttendingEventsByUserId(eq(UserConstants.FIRST_USER_ID), any(Pageable.class));
         }
@@ -418,7 +559,7 @@ class EventServiceImplUnitTest {
             verify(eventRepository, times(1))
                     .findUserAttendingEventsByUserId(eq(UserConstants.FIRST_USER_ID), any(Pageable.class));
             verify(eventRepository, never())
-                    .findUpcomingUserAttendingEventsByUserId(eq(UserConstants.FIRST_USER_ID), any(Instant.class), any(Pageable.class));
+                    .findUpcomingUserAttendingEventsByUserId(eq(UserConstants.FIRST_USER_ID), any(Instant.class), any(EventStatus.class), any(Pageable.class));
         }
 
         @Test
@@ -429,7 +570,7 @@ class EventServiceImplUnitTest {
             assertThatThrownBy(() -> eventService.getUserEventsByUserId(UserConstants.NOT_EXISTING_USER_ID, 0, true))
                     .isInstanceOf(UserNotFoundException.class);
 
-            verify(eventRepository, never()).findUpcomingEventsByOwnerId(any(UUID.class), any(Instant.class), any(Pageable.class));
+            verify(eventRepository, never()).findUpcomingEventsByOwnerId(any(UUID.class), any(Instant.class), any(EventStatus.class), any(Pageable.class));
             verify(eventRepository, never()).findByOwnerId(any(UUID.class), any(Pageable.class));
         }
 
@@ -441,7 +582,7 @@ class EventServiceImplUnitTest {
             assertThatThrownBy(() -> eventService.getCurrentUserAttendingEvents(0, true))
                     .isInstanceOf(UserNotAuthenticatedException.class);
 
-            verify(eventRepository, never()).findUpcomingUserAttendingEventsByUserId(any(UUID.class), any(Instant.class), any(Pageable.class));
+            verify(eventRepository, never()).findUpcomingUserAttendingEventsByUserId(any(UUID.class), any(Instant.class), any(EventStatus.class), any(Pageable.class));
             verify(eventRepository, never()).findUserAttendingEventsByUserId(any(UUID.class), any(Pageable.class));
         }
 
@@ -452,7 +593,7 @@ class EventServiceImplUnitTest {
                     .isInstanceOf(InvalidPageNumberException.class);
 
             verify(userRepository, never()).findById(any(UUID.class));
-            verify(eventRepository, never()).findUpcomingEventsByOwnerId(any(UUID.class), any(Instant.class), any(Pageable.class));
+            verify(eventRepository, never()).findUpcomingEventsByOwnerId(any(UUID.class), any(Instant.class), any(EventStatus.class), any(Pageable.class));
             verify(eventRepository, never()).findByOwnerId(any(UUID.class), any(Pageable.class));
         }
 
@@ -463,7 +604,7 @@ class EventServiceImplUnitTest {
                     .isInstanceOf(InvalidPageNumberException.class);
 
             verify(authenticationService, never()).getCurrentUserId();
-            verify(eventRepository, never()).findUpcomingUserAttendingEventsByUserId(any(UUID.class), any(Instant.class), any(Pageable.class));
+            verify(eventRepository, never()).findUpcomingUserAttendingEventsByUserId(any(UUID.class), any(Instant.class), any(EventStatus.class), any(Pageable.class));
             verify(eventRepository, never()).findUserAttendingEventsByUserId(any(UUID.class), any(Pageable.class));
         }
     }
@@ -629,7 +770,7 @@ class EventServiceImplUnitTest {
 
         @BeforeEach
         void setUp() {
-            updatedEventDto = EventCreateDtoTestBuilder.updatedEvent().build();
+            updatedEventDto = EventUpdateDtoTestBuilder.updatedEvent().build();
             cityKrakow = CityTestBuilder.krakow().build();
             updatedTags = new HashSet<>(Set.of(tagTwo, tagThree));
         }
@@ -705,7 +846,7 @@ class EventServiceImplUnitTest {
         public void whenUpdatingEventShouldSaveItWithAllUpdatedFields() {
             event.setCreateDate(TimeConstants.ONE_WEEK_AGO);
             event.setLastUpdate(TimeConstants.ONE_HOUR_AGO);
-            updatedEventDto = EventCreateDtoTestBuilder.updatedEvent()
+            updatedEventDto = EventUpdateDtoTestBuilder.updatedEvent()
                     .eventStartDate(TimeConstants.EVENT_UPDATE_START_DATE.plusSeconds(30).plusNanos(123_456_789))
                     .build();
             setupSuccessfulEventUpdateMocks();
@@ -804,6 +945,199 @@ class EventServiceImplUnitTest {
                     List.of(), EventConstants.EVENT_UPDATE_NAME);
         }
 
+        @Test
+        @DisplayName("When updating event with unchanged start date within 48 hours should allow the change")
+        void whenUpdatingEventWithUnchangedStartDateWithin48HoursShouldAllowTheChange() {
+            event.setEventStartDate(TimeConstants.NOW.plus(1, ChronoUnit.HOURS));
+            updatedEventDto.setEventStartDate(TimeConstants.NOW.plus(1, ChronoUnit.HOURS));
+            setupSuccessfulEventUpdateMocks();
+
+            eventService.updateEvent(updatedEventDto, EventConstants.FIRST_EVENT_ID);
+
+            verify(eventRepository, times(1)).save(event);
+        }
+
+        @Test
+        @DisplayName("When updating event with only a seconds-only start date change should allow the change")
+        void whenUpdatingEventWithSecondsOnlyStartDateChangeShouldAllowTheChange() {
+            event.setEventStartDate(TimeConstants.NOW.plus(1, ChronoUnit.HOURS));
+            updatedEventDto.setEventStartDate(TimeConstants.NOW.plus(1, ChronoUnit.HOURS).plusSeconds(30));
+            setupSuccessfulEventUpdateMocks();
+
+            eventService.updateEvent(updatedEventDto, EventConstants.FIRST_EVENT_ID);
+
+            assertThat(event.getEventStartDate()).isEqualTo(TimeConstants.NOW.plus(1, ChronoUnit.HOURS));
+            verify(eventRepository, times(1)).save(event);
+        }
+
+        @Test
+        @DisplayName("When updating event to a changed start date within 48 hours should throw EventStartDateTooSoonException")
+        void whenUpdatingEventToChangedStartDateWithin48HoursShouldThrowEventStartDateTooSoonException() {
+            updatedEventDto.setEventStartDate(TimeConstants.NOW.plus(1, ChronoUnit.HOURS));
+            when(eventRepository.findByIdForUpdate(EventConstants.FIRST_EVENT_ID)).thenReturn(eventOptional);
+            when(authenticationService.getCurrentUser()).thenReturn(firstUser);
+
+            assertThatThrownBy(() -> eventService.updateEvent(updatedEventDto, EventConstants.FIRST_EVENT_ID))
+                    .isInstanceOf(EventStartDateTooSoonException.class);
+
+            verify(eventRepository, never()).save(any(Event.class));
+        }
+
+        @Test
+        @DisplayName("When updating event to exactly 48 hours ahead should throw EventStartDateTooSoonException")
+        void whenUpdatingEventToExactly48HoursAheadShouldThrowEventStartDateTooSoonException() {
+            updatedEventDto.setEventStartDate(TimeConstants.TWO_DAYS_FROM_NOW);
+            when(eventRepository.findByIdForUpdate(EventConstants.FIRST_EVENT_ID)).thenReturn(eventOptional);
+            when(authenticationService.getCurrentUser()).thenReturn(firstUser);
+
+            assertThatThrownBy(() -> eventService.updateEvent(updatedEventDto, EventConstants.FIRST_EVENT_ID))
+                    .isInstanceOf(EventStartDateTooSoonException.class);
+
+            verify(eventRepository, never()).save(any(Event.class));
+        }
+
+        @Test
+        @DisplayName("When updating event to a changed start date more than 48 hours ahead should allow the change")
+        void whenUpdatingEventToChangedStartDateMoreThan48HoursAheadShouldAllowTheChange() {
+            updatedEventDto.setEventStartDate(TimeConstants.NOW.plus(49, ChronoUnit.HOURS));
+            setupSuccessfulEventUpdateMocks();
+
+            eventService.updateEvent(updatedEventDto, EventConstants.FIRST_EVENT_ID);
+
+            assertThat(event.getEventStartDate()).isEqualTo(TimeConstants.NOW.plus(49, ChronoUnit.HOURS));
+            verify(eventRepository, times(1)).save(event);
+        }
+
+    }
+
+    @Nested
+    @DisplayName("Cancel event tests:")
+    class CancelEventTests {
+
+        private void setupSuccessfulCancelMocks() {
+            when(eventRepository.findByIdForUpdate(EventConstants.FIRST_EVENT_ID)).thenReturn(eventOptional);
+            when(authenticationService.getCurrentUser()).thenReturn(firstUser);
+            when(eventRepository.findAttendeeIdsByEventId(EventConstants.FIRST_EVENT_ID)).thenReturn(List.of(secondUser.getId()));
+            when(eventRepository.save(event)).thenReturn(event);
+        }
+
+        @Test
+        @DisplayName("When cancelling event should load event with write lock, mark it cancelled and notify attendees")
+        void whenCancellingEventShouldMarkItCancelledAndNotifyAttendees() {
+            setupSuccessfulCancelMocks();
+
+            eventService.cancelEvent(EventConstants.FIRST_EVENT_ID);
+
+            assertThat(event.isCancelled()).isTrue();
+            assertThat(event.getLastUpdate()).isEqualTo(TimeConstants.NOW);
+            verify(eventRepository, times(1)).findByIdForUpdate(EventConstants.FIRST_EVENT_ID);
+            verify(eventRepository, times(1)).save(event);
+            verify(notificationCommandService).notifyEventCancelled(
+                    EventConstants.FIRST_EVENT_ID, List.of(secondUser.getId()), EventConstants.FIRST_EVENT_NAME);
+        }
+
+        @Test
+        @DisplayName("When cancelling event without attendees should notify with no recipients")
+        void whenCancellingEventWithoutAttendeesShouldHaveNoRecipients() {
+            setupSuccessfulCancelMocks();
+            when(eventRepository.findAttendeeIdsByEventId(EventConstants.FIRST_EVENT_ID)).thenReturn(List.of());
+
+            eventService.cancelEvent(EventConstants.FIRST_EVENT_ID);
+
+            assertThat(event.isCancelled()).isTrue();
+            verify(notificationCommandService).notifyEventCancelled(
+                    EventConstants.FIRST_EVENT_ID, List.of(), EventConstants.FIRST_EVENT_NAME);
+        }
+
+        @Test
+        @DisplayName("When cancelling non-existing event should throw EventNotFoundException")
+        void whenCancellingNonExistingEventShouldThrowEventNotFoundException() {
+            when(eventRepository.findByIdForUpdate(EventConstants.FIRST_EVENT_ID)).thenReturn(Optional.empty());
+
+            assertThatThrownBy(() -> eventService.cancelEvent(EventConstants.FIRST_EVENT_ID))
+                    .isInstanceOf(EventNotFoundException.class);
+
+            verify(eventRepository, never()).save(any(Event.class));
+            verifyNoInteractions(notificationCommandService);
+        }
+
+        @Test
+        @DisplayName("When cancelling event owned by another user should throw NotEventOwnerException")
+        void whenCancellingEventOwnedByAnotherUserShouldThrowNotEventOwnerException() {
+            when(eventRepository.findByIdForUpdate(EventConstants.FIRST_EVENT_ID)).thenReturn(eventOptional);
+            when(authenticationService.getCurrentUser()).thenReturn(secondUser);
+
+            assertThatThrownBy(() -> eventService.cancelEvent(EventConstants.FIRST_EVENT_ID))
+                    .isInstanceOf(NotEventOwnerException.class);
+
+            verify(eventRepository, never()).save(any(Event.class));
+            verifyNoInteractions(notificationCommandService);
+        }
+
+        @Test
+        @DisplayName("When cancelling past event should throw EventAlreadyHadPlaceException")
+        void whenCancellingPastEventShouldThrowEventAlreadyHadPlaceException() {
+            event.setEventStartDate(TimeConstants.ONE_WEEK_AGO);
+            when(eventRepository.findByIdForUpdate(EventConstants.FIRST_EVENT_ID)).thenReturn(eventOptional);
+
+            assertThatThrownBy(() -> eventService.cancelEvent(EventConstants.FIRST_EVENT_ID))
+                    .isInstanceOf(EventAlreadyHadPlaceException.class);
+
+            verify(eventRepository, never()).save(any(Event.class));
+            verifyNoInteractions(notificationCommandService);
+        }
+
+        @Test
+        @DisplayName("When cancelling already cancelled event should throw EventAlreadyCancelledException")
+        void whenCancellingAlreadyCancelledEventShouldThrowEventAlreadyCancelledException() {
+            event.cancel(TimeConstants.NOW);
+            when(eventRepository.findByIdForUpdate(EventConstants.FIRST_EVENT_ID)).thenReturn(eventOptional);
+            when(authenticationService.getCurrentUser()).thenReturn(firstUser);
+
+            assertThatThrownBy(() -> eventService.cancelEvent(EventConstants.FIRST_EVENT_ID))
+                    .isInstanceOf(EventAlreadyCancelledException.class);
+
+            verify(eventRepository, never()).save(any(Event.class));
+            verifyNoInteractions(notificationCommandService);
+        }
+
+        @Test
+        @DisplayName("When updating cancelled event should throw EventAlreadyCancelledException")
+        void whenUpdatingCancelledEventShouldThrowEventAlreadyCancelledException() {
+            event.cancel(TimeConstants.NOW);
+            when(eventRepository.findByIdForUpdate(EventConstants.FIRST_EVENT_ID)).thenReturn(eventOptional);
+            when(authenticationService.getCurrentUser()).thenReturn(firstUser);
+
+            assertThatThrownBy(() -> eventService.updateEvent(
+                            EventUpdateDtoTestBuilder.updatedEvent().build(), EventConstants.FIRST_EVENT_ID))
+                    .isInstanceOf(EventAlreadyCancelledException.class);
+
+            verify(eventRepository, never()).save(any(Event.class));
+        }
+
+        @Test
+        @DisplayName("When adding attendee to cancelled event should throw EventAlreadyCancelledException")
+        void whenAddingAttendeeToCancelledEventShouldThrowEventAlreadyCancelledException() {
+            event.cancel(TimeConstants.NOW);
+            when(eventRepository.findByIdForUpdate(EventConstants.FIRST_EVENT_ID)).thenReturn(eventOptional);
+
+            assertThatThrownBy(() -> eventService.addAttendeeToEvent(EventConstants.FIRST_EVENT_ID))
+                    .isInstanceOf(EventAlreadyCancelledException.class);
+
+            verify(eventRepository, never()).save(any(Event.class));
+        }
+
+        @Test
+        @DisplayName("When removing attendee from cancelled event should throw EventAlreadyCancelledException")
+        void whenRemovingAttendeeFromCancelledEventShouldThrowEventAlreadyCancelledException() {
+            event.cancel(TimeConstants.NOW);
+            when(eventRepository.findByIdForUpdate(EventConstants.FIRST_EVENT_ID)).thenReturn(eventOptional);
+
+            assertThatThrownBy(() -> eventService.removeAttendeeFromEvent(EventConstants.FIRST_EVENT_ID))
+                    .isInstanceOf(EventAlreadyCancelledException.class);
+
+            verify(eventRepository, never()).save(any(Event.class));
+        }
     }
 
     @Nested

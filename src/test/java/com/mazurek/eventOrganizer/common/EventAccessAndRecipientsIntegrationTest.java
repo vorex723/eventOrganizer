@@ -15,7 +15,7 @@ import com.mazurek.eventOrganizer.testData.builders.ThreadReplyTestBuilder;
 import com.mazurek.eventOrganizer.testData.builders.ThreadTestBuilder;
 import com.mazurek.eventOrganizer.testData.builders.UserTestBuilder;
 import com.mazurek.eventOrganizer.testData.builders.JwtUserDetailsTestBuilder;
-import com.mazurek.eventOrganizer.testData.builders.dto.EventCreateDtoTestBuilder;
+import com.mazurek.eventOrganizer.testData.builders.dto.EventUpdateDtoTestBuilder;
 import com.mazurek.eventOrganizer.testData.builders.dto.FileUploadDtoTestBuilder;
 import com.mazurek.eventOrganizer.testData.builders.dto.ThreadCreateDtoTestBuilder;
 import com.mazurek.eventOrganizer.testData.builders.dto.ThreadReplyCreateDtoTestBuilder;
@@ -175,7 +175,7 @@ class EventAccessAndRecipientsIntegrationTest {
                     throw new UncheckedIOException(exception);
                 }
             }
-            case EVENT_UPDATE -> eventService.updateEvent(EventCreateDtoTestBuilder.updatedEvent()
+            case EVENT_UPDATE -> eventService.updateEvent(EventUpdateDtoTestBuilder.updatedEvent()
                     .cityExternalId(com.mazurek.eventOrganizer.testData.TestCityData.externalId(graph.cityName())).tags(Set.of())
                     .eventStartDate(clock.instant().plus(30, ChronoUnit.DAYS).truncatedTo(ChronoUnit.MINUTES))
                     .build(), graph.eventId());

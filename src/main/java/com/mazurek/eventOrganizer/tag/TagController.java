@@ -22,8 +22,9 @@ public class TagController {
     @GetMapping("/{tagName}/events")
     public ResponseEntity<EventOverviewPageDto> getTagEvents(
             @PathVariable("tagName") String tagName,
-            @RequestParam(name = "page", defaultValue = "0") int page) {
-        return ResponseEntity.ok(eventService.getTagEventsByTagName(tagName, page));
+            @RequestParam(name = "page", defaultValue = "0") int page,
+            @RequestParam(name = "upcoming", defaultValue = "true", required = false) boolean upcomingEventsOnly) {
+        return ResponseEntity.ok(eventService.getTagEventsByTagName(tagName, page, upcomingEventsOnly));
     }
 
     @GetMapping("/{tagName}")

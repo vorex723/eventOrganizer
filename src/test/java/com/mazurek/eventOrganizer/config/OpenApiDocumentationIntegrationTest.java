@@ -164,6 +164,7 @@ class OpenApiDocumentationIntegrationTest {
         assertSuccessResponse(openApi, "/api/v1/events/{eventId}/attendees", "get", "200");
         assertSuccessResponse(openApi, "/api/v1/events/{eventId}/attend", "post", "204");
         assertSuccessResponse(openApi, "/api/v1/events/{eventId}/attend", "delete", "204");
+        assertSuccessResponse(openApi, "/api/v1/events/{eventId}/cancel", "post", "204");
         assertSuccessResponse(openApi, "/api/v1/events/{eventId}/files/{fileId}", "delete", "204");
         assertSuccessResponse(openApi, "/api/v1/events/{eventId}/threads/{threadId}", "delete", "204");
         assertSuccessResponse(openApi, "/api/v1/events/{eventId}/threads/{threadId}/replies/{replyId}", "delete", "204");
@@ -300,7 +301,27 @@ class OpenApiDocumentationIntegrationTest {
         for (String status : new String[]{"400", "401", "403", "404", "409", "502"}) {
             assertThat(eventWrite.has(status)).as(status).isTrue();
         }
+        JsonNode cancel = operation(openApi, "/api/v1/events/{eventId}/cancel", "post").path("responses");
+        for (String status : new String[]{"401", "403", "404", "409"}) {
+            assertThat(cancel.has(status)).as("cancel " + status).isTrue();
+        }
         assertThat(operation(openApi, "/api/v1/auth/register", "post").path("responses").has("409")).isTrue();
+    }
+
+    @Test
+    void whenDocumentingDiscoveryFeedsShouldDefaultToUpcomingOnlyAndExposeStatusField() throws Exception {
+        JsonNode openApi = getOpenApiDocument();
+        for (String path : new String[]{"/api/v1/events", "/api/v1/cities/{cityId}/events", "/api/v1/tags/{tagName}/events"}) {
+            JsonNode upcoming = operation(openApi, path, "get").path("parameters").valueStream()
+                    .filter(parameter -> parameter.path("name").asString().equals("upcoming"))
+                    .findFirst().orElseThrow();
+            assertThat(upcoming.path("schema").path("default").asBoolean()).as(path + " upcoming default").isTrue();
+        }
+        JsonNode schemas = openApi.path("components").path("schemas");
+        for (String schema : new String[]{"EventDto", "EventOverviewDto"}) {
+            assertThat(schemas.path(schema).path("properties").has("status")).as(schema).isTrue();
+        }
+        assertThat(schemas.path("EventUpdateDto").path("properties").has("eventStartDate")).isTrue();
     }
 
     @Test

@@ -1,6 +1,7 @@
 package com.mazurek.eventOrganizer.event.dto;
 
 import com.mazurek.eventOrganizer.event.Event;
+import com.mazurek.eventOrganizer.event.EventStatus;
 import com.mazurek.eventOrganizer.tag.Tag;
 import com.mazurek.eventOrganizer.user.dto.UserProfileDto;
 import lombok.AllArgsConstructor;
@@ -35,6 +36,7 @@ public class EventDto {
     private Integer maxAttendees;
     private Instant createDate;
     private Instant lastUpdate;
+    private EventStatus status;
 
     public EventDto(Event event) {
         this.id = event.getId();
@@ -52,6 +54,7 @@ public class EventDto {
         this.maxAttendees = event.getMaxAttendees();
         this.createDate = event.getCreateDate();
         this.lastUpdate = event.getLastUpdate();
+        this.status = event.getStatus();
         this.timeZone = event.getCity().getTimeZoneId();
     }
 }

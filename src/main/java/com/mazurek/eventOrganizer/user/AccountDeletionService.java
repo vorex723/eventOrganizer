@@ -5,7 +5,7 @@ import com.mazurek.eventOrganizer.conversation.participant.ConversationParticipa
 import com.mazurek.eventOrganizer.event.Event;
 import com.mazurek.eventOrganizer.event.EventRepository;
 import com.mazurek.eventOrganizer.exception.user.InvalidPasswordException;
-import com.mazurek.eventOrganizer.notification.repository.NotificationRepository;
+import com.mazurek.eventOrganizer.notification.service.NotificationCommandService;
 import com.mazurek.eventOrganizer.user.dto.DeleteCurrentUserDto;
 import lombok.RequiredArgsConstructor;
 import org.springframework.security.crypto.password.PasswordEncoder;
@@ -15,9 +15,7 @@ import org.springframework.transaction.annotation.Transactional;
 import java.time.Clock;
 import java.time.Instant;
 import java.util.List;
-import java.util.Set;
 import java.util.UUID;
-import java.util.stream.Collectors;
 
 @Service
 @RequiredArgsConstructor
@@ -27,7 +25,7 @@ public class AccountDeletionService {
     private final PasswordEncoder passwordEncoder;
     private final EventRepository eventRepository;
     private final ConversationParticipantRepository conversationParticipantRepository;
-    private final NotificationRepository notificationRepository;
+    private final NotificationCommandService notificationCommandService;
     private final UserRepository userRepository;
     private final Clock clock;
 
@@ -42,7 +40,7 @@ public class AccountDeletionService {
         Instant deletedAt = clock.instant();
 
         removeEventAttendance(user);
-        removeOwnedUpcomingEventsAndDetachPastEvents(userId, deletedAt);
+        cancelOwnedUpcomingEventsAndDetachPastEvents(userId, deletedAt);
         conversationParticipantRepository.markGroupParticipantsLeftByUserId(userId, deletedAt);
 
         eventRepository.flush();
@@ -56,23 +54,28 @@ public class AccountDeletionService {
                 .forEach(event -> event.removeAttendee(user));
     }
 
-    private void removeOwnedUpcomingEventsAndDetachPastEvents(UUID userId, Instant deletedAt) {
+    private void cancelOwnedUpcomingEventsAndDetachPastEvents(UUID userId, Instant deletedAt) {
         List<Event> ownedEvents = eventRepository.findAllOwnedByUserIdForUpdate(userId);
-        List<Event> upcomingEvents = ownedEvents.stream()
-                .filter(event -> !event.hadPlace(deletedAt))
-                .toList();
 
-        Set<UUID> upcomingEventIds = upcomingEvents.stream()
-                .map(Event::getId)
-                .collect(Collectors.toSet());
-        if (!upcomingEventIds.isEmpty()) {
-            notificationRepository.deleteAllReferencingEvents(upcomingEventIds);
-        }
+        ownedEvents.stream()
+                .filter(event -> !event.hadPlace(deletedAt))
+                .forEach(event -> {
+                    if (!event.isCancelled()) {
+                        List<UUID> notificationRecipientIds = eventRepository.findAttendeeIdsByEventId(event.getId());
+                        String eventName = event.getName();
+                        event.cancel(deletedAt);
+                        notificationCommandService.notifyEventCancelled(
+                                event.getId(),
+                                notificationRecipientIds,
+                                eventName
+                        );
+                    }
+                    event.setOwner(null);
+                });
 
         ownedEvents.stream()
                 .filter(event -> event.hadPlace(deletedAt))
                 .forEach(event -> event.setOwner(null));
-        eventRepository.deleteAll(upcomingEvents);
     }
 
 }

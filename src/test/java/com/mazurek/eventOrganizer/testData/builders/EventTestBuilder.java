@@ -2,6 +2,7 @@ package com.mazurek.eventOrganizer.testData.builders;
 
 import com.mazurek.eventOrganizer.city.City;
 import com.mazurek.eventOrganizer.event.Event;
+import com.mazurek.eventOrganizer.event.EventStatus;
 import com.mazurek.eventOrganizer.user.User;
 
 import java.time.Instant;
@@ -22,6 +23,7 @@ public class EventTestBuilder {
     private Instant eventStartDate = TimeConstants.ONE_WEEK_FROM_NOW.truncatedTo(ChronoUnit.MINUTES);
     private Integer maxAttendees = EventConstants.DEFAULT_MAX_ATTENDEES;
     private int attendeeCount = EventConstants.DEFAULT_ATTENDEE_COUNT;
+    private EventStatus status = EventStatus.SCHEDULED;
     private City city = CityTestBuilder.warsaw().build();
     private User owner = UserTestBuilder.firstUser().build();
 
@@ -107,6 +109,11 @@ public class EventTestBuilder {
         return this;
     }
 
+    public EventTestBuilder status(EventStatus status) {
+        this.status = status;
+        return this;
+    }
+
     public Event build() {
         return Event.builder()
                 .id(id)
@@ -119,6 +126,7 @@ public class EventTestBuilder {
                 .eventStartDate(eventStartDate)
                 .maxAttendees(maxAttendees)
                 .attendeeCount(attendeeCount)
+                .status(status)
                 .city(city)
                 .owner(owner)
                 .build();

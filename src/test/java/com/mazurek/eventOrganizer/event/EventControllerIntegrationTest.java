@@ -7,7 +7,9 @@ import com.mazurek.eventOrganizer.auth.AuthenticationService;
 import com.mazurek.eventOrganizer.auth.dto.AuthenticationRequest;
 import com.mazurek.eventOrganizer.city.CityRepository;
 import com.mazurek.eventOrganizer.event.dto.EventCreateDto;
+import com.mazurek.eventOrganizer.event.dto.EventUpdateDto;
 import com.mazurek.eventOrganizer.event.dto.EventDto;
+import com.mazurek.eventOrganizer.exception.event.EventAlreadyCancelledException;
 import com.mazurek.eventOrganizer.exception.event.EventAlreadyHadPlaceException;
 import com.mazurek.eventOrganizer.exception.event.EventNotFoundException;
 import com.mazurek.eventOrganizer.exception.event.EventOwnerAlreadyAttendsEventException;
@@ -21,6 +23,7 @@ import com.mazurek.eventOrganizer.testData.AuthHelper;
 import com.mazurek.eventOrganizer.testData.TestDataInitializer;
 import com.mazurek.eventOrganizer.testData.builders.AuthenticationRequestTestBuilder;
 import com.mazurek.eventOrganizer.testData.builders.dto.EventCreateDtoTestBuilder;
+import com.mazurek.eventOrganizer.testData.builders.dto.EventUpdateDtoTestBuilder;
 import com.mazurek.eventOrganizer.user.User;
 import com.mazurek.eventOrganizer.user.UserRepository;
 import lombok.extern.slf4j.Slf4j;
@@ -492,12 +495,12 @@ public class EventControllerIntegrationTest {
     class UpdateEventTests {
 
         private UUID savedEventId;
-        private EventCreateDto updateEventDto;
+        private EventUpdateDto updateEventDto;
 
         @BeforeEach
         void setUp() {
             savedEventId = testDataInitializer.setupFirstEvent();
-            updateEventDto = EventCreateDtoTestBuilder.updatedEvent().build();
+            updateEventDto = EventUpdateDtoTestBuilder.updatedEvent().build();
         }
 
         @Test
@@ -633,7 +636,6 @@ public class EventControllerIntegrationTest {
                     .andExpect(status().isBadRequest())
                     .andExpect(jsonPath("$.code").value(ApiErrorCode.VALIDATION_FAILED))
                     .andExpect(jsonPath("$.status").value(HttpStatus.BAD_REQUEST.value()))
-                    .andExpect(jsonPath("$.errors.eventStartDate").hasJsonPath())
                     .andExpect(jsonPath("$.errors['tags[]']").hasJsonPath());
 
             assertThat(eventWriteState())
@@ -659,6 +661,83 @@ public class EventControllerIntegrationTest {
             assertThat(eventWriteState())
                     .as("Rejected request must preserve persisted state")
                     .isEqualTo(beforeWrite);
+        }
+
+        @Test
+        @DisplayName("When updating event to start date within 48 hours should return HTTP 400 Bad Request with eventStartDate error")
+        public void whenUpdatingEventToStartDateWithin48HoursShouldReturnBadRequestWithEventStartDateError() throws Exception {
+            updateEventDto.setEventStartDate(TimeConstants.NOW.plus(2, ChronoUnit.HOURS));
+
+            var beforeWrite = eventWriteState();
+
+            mockMvc.perform(put(ApiConstants.EVENT_BY_ID_URL, savedEventId)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content(objectMapper.writeValueAsString(updateEventDto))
+                            .header(ApiConstants.AUTHORIZATION_HEADER, firstUserJwt))
+                    .andExpect(status().isBadRequest())
+                    .andExpect(jsonPath("$.code").value(ApiErrorCode.VALIDATION_FAILED))
+                    .andExpect(jsonPath("$.status").value(HttpStatus.BAD_REQUEST.value()))
+                    .andExpect(jsonPath("$.errors.eventStartDate").hasJsonPath());
+
+            assertThat(eventWriteState())
+                    .as("Rejected request must preserve persisted state")
+                    .isEqualTo(beforeWrite);
+        }
+
+        @Test
+        @DisplayName("When updating past event with unchanged start date should return HTTP 409 Conflict")
+        public void whenUpdatingPastEventWithUnchangedStartDateShouldReturnConflict() throws Exception {
+            Event savedEvent = requirePresent(
+                    eventRepository.findById(savedEventId),
+                    "Expected event to exist after creation");
+            savedEvent.setEventStartDate(TimeConstants.ONE_WEEK_AGO);
+            eventRepository.save(savedEvent);
+            updateEventDto.setEventStartDate(TimeConstants.ONE_WEEK_AGO);
+
+            var beforeWrite = eventWriteState();
+
+            mockMvc.perform(put(ApiConstants.EVENT_BY_ID_URL, savedEventId)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content(objectMapper.writeValueAsString(updateEventDto))
+                            .header(ApiConstants.AUTHORIZATION_HEADER, firstUserJwt))
+                    .andExpect(status().isConflict())
+                    .andExpect(jsonPath("$.code").value(ApiErrorCode.EVENT_ALREADY_STARTED))
+                    .andExpect(content().contentType(MediaType.APPLICATION_JSON))
+                    .andExpect(jsonPath("$.status").value(HttpStatus.CONFLICT.value()))
+                    .andExpect(jsonPath("$.message").value(EventAlreadyHadPlaceException.DEFAULT_MESSAGE));
+
+            assertThat(eventWriteState())
+                    .as("Rejected request must preserve persisted state")
+                    .isEqualTo(beforeWrite);
+        }
+
+        @Test
+        @DisplayName("When updating event with unchanged start date within 48 hours should return HTTP 200 OK")
+        public void whenUpdatingEventWithUnchangedStartDateWithin48HoursShouldReturnOk() throws Exception {
+            Event storedEvent = eventRepository.findById(savedEventId).orElseThrow();
+            storedEvent.setEventStartDate(TimeConstants.NOW.plus(1, ChronoUnit.HOURS));
+            eventRepository.save(storedEvent);
+            updateEventDto.setEventStartDate(TimeConstants.NOW.plus(1, ChronoUnit.HOURS));
+
+            mockMvc.perform(put(ApiConstants.EVENT_BY_ID_URL, savedEventId)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content(objectMapper.writeValueAsString(updateEventDto))
+                            .header(ApiConstants.AUTHORIZATION_HEADER, firstUserJwt))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.eventStartDate").value(toJsonTimestamp(TimeConstants.NOW.plus(1, ChronoUnit.HOURS))));
+        }
+
+        @Test
+        @DisplayName("When updating event to a changed start date more than 48 hours ahead should return HTTP 200 OK")
+        public void whenUpdatingEventToChangedStartDateMoreThan48HoursAheadShouldReturnOk() throws Exception {
+            updateEventDto.setEventStartDate(TimeConstants.NOW.plus(49, ChronoUnit.HOURS));
+
+            mockMvc.perform(put(ApiConstants.EVENT_BY_ID_URL, savedEventId)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content(objectMapper.writeValueAsString(updateEventDto))
+                            .header(ApiConstants.AUTHORIZATION_HEADER, firstUserJwt))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.eventStartDate").value(toJsonTimestamp(TimeConstants.NOW.plus(49, ChronoUnit.HOURS))));
         }
 
         @Test
@@ -744,7 +823,7 @@ public class EventControllerIntegrationTest {
         @Test
         @DisplayName("When updating event with sub-minute precision should return HTTP 400 without writes")
         public void whenUpdatingEventWithSubMinutePrecisionShouldReturnBadRequestWithoutWrites() throws Exception {
-            updateEventDto = EventCreateDtoTestBuilder.updatedEvent()
+            updateEventDto = EventUpdateDtoTestBuilder.updatedEvent()
                     .eventStartDate(TimeConstants.EVENT_UPDATE_START_DATE.plusSeconds(30).plusNanos(123_456_789))
                     .build();
             var beforeWrite = eventWriteState();
@@ -759,6 +838,32 @@ public class EventControllerIntegrationTest {
                             .value("Date and time must be specified to minute precision."));
             assertThat(eventWriteState())
                     .as("Sub-minute HTTP input must not change persisted state")
+                    .isEqualTo(beforeWrite);
+        }
+
+        @Test
+        @DisplayName("When updating cancelled event should return HTTP 409 Conflict")
+        public void whenUpdatingCancelledEventShouldReturnConflict() throws Exception {
+            Event savedEvent = requirePresent(
+                    eventRepository.findById(savedEventId),
+                    "Expected event to exist after creation");
+            savedEvent.setStatus(EventStatus.CANCELLED);
+            eventRepository.save(savedEvent);
+
+            var beforeWrite = eventWriteState();
+
+            mockMvc.perform(put(ApiConstants.EVENT_BY_ID_URL, savedEventId)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content(objectMapper.writeValueAsString(updateEventDto))
+                            .header(ApiConstants.AUTHORIZATION_HEADER, firstUserJwt))
+                    .andExpect(status().isConflict())
+                    .andExpect(jsonPath("$.code").value(ApiErrorCode.EVENT_ALREADY_CANCELLED))
+                    .andExpect(content().contentType(MediaType.APPLICATION_JSON))
+                    .andExpect(jsonPath("$.status").value(HttpStatus.CONFLICT.value()))
+                    .andExpect(jsonPath("$.message").value(EventAlreadyCancelledException.DEFAULT_MESSAGE));
+
+            assertThat(eventWriteState())
+                    .as("Rejected request must preserve persisted state")
                     .isEqualTo(beforeWrite);
         }
 
@@ -865,7 +970,7 @@ public class EventControllerIntegrationTest {
                     .andExpect(status().isOk())
                     .andExpect(content().contentType(MediaType.APPLICATION_JSON))
                     .andExpect(jsonPath("$.events", hasSize(2)))
-                    .andExpect(jsonPath("$.events[*].id", contains(secondEventId.toString(), firstEventId.toString())))
+                    .andExpect(jsonPath("$.events[*].id", contains(firstEventId.toString(), secondEventId.toString())))
                     .andExpect(jsonPath("$.events[*].name", hasItems(EventConstants.FIRST_EVENT_NAME, EventConstants.SECOND_EVENT_NAME)))
                     .andExpect(jsonPath("$.events[*].shortDescription", hasItems(EventConstants.FIRST_EVENT_SHORT_DESC, EventConstants.SECOND_EVENT_SHORT_DESC)))
                     .andExpect(jsonPath("$.events[?(@.id == '" + firstEventId + "')].timeZone",
@@ -912,7 +1017,7 @@ public class EventControllerIntegrationTest {
             assertThat(eventRepository.findAll()).extracting(Event::getEventStartDate)
                     .containsOnly(TimeConstants.ONE_WEEK_FROM_NOW);
             // Primary sort keys are equal; PostgreSQL supplies an independent UUID order oracle.
-            List<String> expectedIds = jdbcTemplate.queryForList("SELECT id FROM events ORDER BY id DESC", UUID.class)
+            List<String> expectedIds = jdbcTemplate.queryForList("SELECT id FROM events ORDER BY id ASC", UUID.class)
                     .stream().map(UUID::toString).toList();
             assertThat(expectedIds).hasSize(PaginationConstants.EVENT_PAGE_SIZE + 1).doesNotHaveDuplicates();
 
@@ -939,6 +1044,97 @@ public class EventControllerIntegrationTest {
                     .andExpect(jsonPath("$.totalElements").value(PaginationConstants.EVENT_PAGE_SIZE + 1))
                     .andExpect(jsonPath("$.totalPages").value(2))
                     .andExpect(jsonPath("$.lastPage").value(true));
+        }
+
+        @Test
+        @DisplayName("When getting events by default should return upcoming events soonest first and exclude past events")
+        public void whenGettingEventsByDefaultShouldReturnUpcomingEventsSoonestFirstAndExcludePastEvents() throws Exception {
+            UUID upcomingEventId = testDataInitializer.setupFirstEvent();
+            UUID earlierEventId = testDataInitializer.setupFirstEvent();
+            Event earlierEvent = requirePresent(eventRepository.findById(earlierEventId), "Expected earlier event");
+            earlierEvent.setEventStartDate(TimeConstants.NOW.plus(2, ChronoUnit.DAYS));
+            eventRepository.save(earlierEvent);
+            UUID pastEventId = testDataInitializer.setupFirstEvent();
+            Event pastEvent = requirePresent(eventRepository.findById(pastEventId), "Expected past event");
+            pastEvent.setEventStartDate(TimeConstants.ONE_WEEK_AGO);
+            eventRepository.save(pastEvent);
+
+            mockMvc.perform(get(ApiConstants.EVENTS_URL))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.events", hasSize(2)))
+                    .andExpect(jsonPath("$.events[*].id", contains(earlierEventId.toString(), upcomingEventId.toString())));
+        }
+
+        @Test
+        @DisplayName("When getting events with upcoming=false should include past events but exclude cancelled events")
+        public void whenGettingEventsWithUpcomingFalseShouldIncludePastEventsButExcludeCancelledEvents() throws Exception {
+            UUID pastEventId = testDataInitializer.setupFirstEvent();
+            Event pastEvent = requirePresent(eventRepository.findById(pastEventId), "Expected past event");
+            pastEvent.setEventStartDate(TimeConstants.ONE_WEEK_AGO);
+            eventRepository.save(pastEvent);
+            UUID cancelledEventId = testDataInitializer.setupFirstEvent();
+            Event cancelledEvent = requirePresent(eventRepository.findById(cancelledEventId), "Expected cancelled event");
+            cancelledEvent.setStatus(EventStatus.CANCELLED);
+            eventRepository.save(cancelledEvent);
+            UUID upcomingEventId = testDataInitializer.setupFirstEvent();
+
+            mockMvc.perform(get(ApiConstants.EVENTS_URL).param("upcoming", "false"))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.events", hasSize(2)))
+                    .andExpect(jsonPath("$.events[*].id", contains(pastEventId.toString(), upcomingEventId.toString())));
+        }
+
+        @Test
+        @DisplayName("When getting city events by default should return upcoming events soonest first and exclude cancelled events")
+        public void whenGettingCityEventsByDefaultShouldReturnUpcomingEventsSoonestFirstAndExcludeCancelledEvents() throws Exception {
+            UUID firstEventId = testDataInitializer.setupFirstEvent();
+            UUID earlierEventId = testDataInitializer.setupFirstEvent();
+            Event earlierEvent = requirePresent(eventRepository.findById(earlierEventId), "Expected earlier event");
+            earlierEvent.setEventStartDate(TimeConstants.NOW.plus(3, ChronoUnit.DAYS));
+            eventRepository.save(earlierEvent);
+            UUID warsawId = requirePresent(
+                    cityRepository.findByExternalId(com.mazurek.eventOrganizer.testData.TestCityData.externalId(CitiesConstants.WARSAW_NAME)),
+                    "Expected Warsaw city").getId();
+
+            mockMvc.perform(get(ApiConstants.CITY_EVENTS_URL, warsawId))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.events[*].id", contains(earlierEventId.toString(), firstEventId.toString())));
+
+            Event cancelledEvent = requirePresent(eventRepository.findById(firstEventId), "Expected first event");
+            cancelledEvent.setStatus(EventStatus.CANCELLED);
+            eventRepository.save(cancelledEvent);
+
+            mockMvc.perform(get(ApiConstants.CITY_EVENTS_URL, warsawId))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.events[*].id", contains(earlierEventId.toString())));
+            mockMvc.perform(get(ApiConstants.CITY_EVENTS_URL, warsawId).param("upcoming", "false"))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.events[*].id", contains(earlierEventId.toString())));
+        }
+
+        @Test
+        @DisplayName("When getting tag events by default should return upcoming events soonest first and exclude cancelled events")
+        public void whenGettingTagEventsByDefaultShouldReturnUpcomingEventsSoonestFirstAndExcludeCancelledEvents() throws Exception {
+            UUID firstEventId = testDataInitializer.setupFirstEvent();
+            UUID earlierEventId = testDataInitializer.setupFirstEvent();
+            Event earlierEvent = requirePresent(eventRepository.findById(earlierEventId), "Expected earlier event");
+            earlierEvent.setEventStartDate(TimeConstants.NOW.plus(3, ChronoUnit.DAYS));
+            eventRepository.save(earlierEvent);
+
+            mockMvc.perform(get(ApiConstants.TAG_EVENTS_URL, TagConstants.FIRST_TAG_NAME))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.events[*].id", contains(earlierEventId.toString(), firstEventId.toString())));
+
+            Event cancelledEvent = requirePresent(eventRepository.findById(firstEventId), "Expected first event");
+            cancelledEvent.setStatus(EventStatus.CANCELLED);
+            eventRepository.save(cancelledEvent);
+
+            mockMvc.perform(get(ApiConstants.TAG_EVENTS_URL, TagConstants.FIRST_TAG_NAME))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.events[*].id", contains(earlierEventId.toString())));
+            mockMvc.perform(get(ApiConstants.TAG_EVENTS_URL, TagConstants.FIRST_TAG_NAME).param("upcoming", "false"))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.events[*].id", contains(earlierEventId.toString())));
         }
     }
 
@@ -1106,6 +1302,29 @@ public class EventControllerIntegrationTest {
         }
 
         @Test
+        @DisplayName("When attending cancelled event should return HTTP 409 Conflict")
+        public void whenAttendingCancelledEventShouldReturnConflict() throws Exception {
+            Event savedEvent = requirePresent(
+                    eventRepository.findById(savedEventId),
+                    "Expected event to exist after creation");
+            savedEvent.setStatus(EventStatus.CANCELLED);
+            eventRepository.save(savedEvent);
+
+            var beforeWrite = eventWriteState();
+
+            mockMvc.perform(post(ApiConstants.EVENT_ATTEND_URL, savedEventId)
+                            .header(ApiConstants.AUTHORIZATION_HEADER, secondUserJwt))
+                    .andExpect(status().isConflict())
+                    .andExpect(jsonPath("$.code").value(ApiErrorCode.EVENT_ALREADY_CANCELLED))
+                    .andExpect(jsonPath("$.status").value(HttpStatus.CONFLICT.value()))
+                    .andExpect(jsonPath("$.message").value(EventAlreadyCancelledException.DEFAULT_MESSAGE));
+
+            assertThat(eventWriteState())
+                    .as("Rejected request must preserve persisted state")
+                    .isEqualTo(beforeWrite);
+        }
+
+        @Test
         @DisplayName("When attending event should return HTTP 409 Conflict if event owner performs attend action")
         public void whenAttendingEventShouldReturnConflictIfEventOwnerPerformsAttendAction() throws Exception {
             var beforeWrite = eventWriteState();
@@ -1251,6 +1470,30 @@ public class EventControllerIntegrationTest {
         }
 
         @Test
+        @DisplayName("When leaving cancelled event should return HTTP 409 Conflict")
+        public void whenLeavingCancelledEventShouldReturnConflict() throws Exception {
+            addSecondUserAsAttendee(savedEventId);
+            Event savedEvent = requirePresent(
+                    eventRepository.findById(savedEventId),
+                    "Expected event to exist after creation");
+            savedEvent.setStatus(EventStatus.CANCELLED);
+            eventRepository.save(savedEvent);
+
+            var beforeWrite = eventWriteState();
+
+            mockMvc.perform(delete(ApiConstants.EVENT_ATTEND_URL, savedEventId)
+                            .header(ApiConstants.AUTHORIZATION_HEADER, secondUserJwt))
+                    .andExpect(status().isConflict())
+                    .andExpect(jsonPath("$.code").value(ApiErrorCode.EVENT_ALREADY_CANCELLED))
+                    .andExpect(jsonPath("$.status").value(HttpStatus.CONFLICT.value()))
+                    .andExpect(jsonPath("$.message").value(EventAlreadyCancelledException.DEFAULT_MESSAGE));
+
+            assertThat(eventWriteState())
+                    .as("Rejected request must preserve persisted state")
+                    .isEqualTo(beforeWrite);
+        }
+
+        @Test
         @DisplayName("When leaving event should return HTTP 403 Forbidden if user is not attending event")
         public void whenLeavingEventShouldReturnForbiddenIfUserIsNotAttendingEvent() throws Exception {
             var beforeWrite = eventWriteState();
@@ -1285,6 +1528,151 @@ public class EventControllerIntegrationTest {
             assertThat(eventHasAttendee(savedEventId, updatedUser.getId())).isFalse();
             assertThat(requirePresent(eventRepository.findById(savedEventId), "Expected committed departure")
                     .getAttendeeCount()).isZero();
+        }
+    }
+
+    // ===========================================================================================
+    // POST /api/v1/events/{eventId}/cancel
+    // ===========================================================================================
+
+    @Nested
+    @DisplayName("Cancel event tests: POST /api/v1/events/{eventId}/cancel")
+    class CancelEventTests {
+
+        private UUID savedEventId;
+
+        @BeforeEach
+        void setUp() {
+            savedEventId = testDataInitializer.setupFirstEvent();
+        }
+
+        @Test
+        @DisplayName("When cancelling event should return HTTP 401 Unauthorized if there is no Authorization header")
+        public void whenCancellingEventShouldReturnUnauthorizedIfThereIsNoAuthorizationHeader() throws Exception {
+            var beforeWrite = eventWriteState();
+
+            mockMvc.perform(post(ApiConstants.EVENT_CANCEL_URL, savedEventId))
+                    .andExpect(status().isUnauthorized())
+                    .andExpect(jsonPath("$.code").value(ApiErrorCode.AUTHENTICATION_REQUIRED));
+
+            assertThat(eventWriteState())
+                    .as("Rejected request must preserve persisted state")
+                    .isEqualTo(beforeWrite);
+        }
+
+        @Test
+        @DisplayName("When cancelling event should return HTTP 404 Not Found if event does not exist")
+        public void whenCancellingEventShouldReturnNotFoundIfEventDoesNotExist() throws Exception {
+            var beforeWrite = eventWriteState();
+
+            mockMvc.perform(post(ApiConstants.EVENT_CANCEL_URL, EventConstants.NOT_EXISTING_EVENT_ID)
+                            .header(ApiConstants.AUTHORIZATION_HEADER, firstUserJwt))
+                    .andExpect(status().isNotFound())
+                    .andExpect(jsonPath("$.code").value(ApiErrorCode.EVENT_NOT_FOUND))
+                    .andExpect(jsonPath("$.status").value(HttpStatus.NOT_FOUND.value()))
+                    .andExpect(jsonPath("$.message").value(EventNotFoundException.DEFAULT_MESSAGE));
+
+            assertThat(eventWriteState())
+                    .as("Rejected request must preserve persisted state")
+                    .isEqualTo(beforeWrite);
+        }
+
+        @Test
+        @DisplayName("When cancelling event should return HTTP 403 Forbidden if caller is not the owner")
+        public void whenCancellingEventShouldReturnForbiddenIfCallerIsNotOwner() throws Exception {
+            var beforeWrite = eventWriteState();
+
+            mockMvc.perform(post(ApiConstants.EVENT_CANCEL_URL, savedEventId)
+                            .header(ApiConstants.AUTHORIZATION_HEADER, secondUserJwt))
+                    .andExpect(status().isForbidden())
+                    .andExpect(jsonPath("$.code").value(ApiErrorCode.NOT_EVENT_OWNER))
+                    .andExpect(jsonPath("$.status").value(HttpStatus.FORBIDDEN.value()))
+                    .andExpect(jsonPath("$.message").value(NotEventOwnerException.DEFAULT_MESSAGE));
+
+            assertThat(eventWriteState())
+                    .as("Rejected request must preserve persisted state")
+                    .isEqualTo(beforeWrite);
+        }
+
+        @Test
+        @DisplayName("When cancelling past event should return HTTP 409 Conflict")
+        public void whenCancellingPastEventShouldReturnConflict() throws Exception {
+            Event savedEvent = requirePresent(
+                    eventRepository.findById(savedEventId),
+                    "Expected event to exist before cancellation");
+            savedEvent.setEventStartDate(TimeConstants.ONE_WEEK_AGO);
+            eventRepository.save(savedEvent);
+
+            var beforeWrite = eventWriteState();
+
+            mockMvc.perform(post(ApiConstants.EVENT_CANCEL_URL, savedEventId)
+                            .header(ApiConstants.AUTHORIZATION_HEADER, firstUserJwt))
+                    .andExpect(status().isConflict())
+                    .andExpect(jsonPath("$.code").value(ApiErrorCode.EVENT_ALREADY_STARTED))
+                    .andExpect(jsonPath("$.message").value(EventAlreadyHadPlaceException.DEFAULT_MESSAGE));
+
+            assertThat(eventWriteState())
+                    .as("Rejected request must preserve persisted state")
+                    .isEqualTo(beforeWrite);
+        }
+
+        @Test
+        @DisplayName("When cancelling event should return HTTP 204 No Content, mark it cancelled and notify attendees")
+        public void whenCancellingEventShouldReturnNoContentAndNotifyAttendees() throws Exception {
+            addSecondUserAsAttendee(savedEventId);
+
+            mockMvc.perform(post(ApiConstants.EVENT_CANCEL_URL, savedEventId)
+                            .header(ApiConstants.AUTHORIZATION_HEADER, firstUserJwt))
+                    .andExpect(status().isNoContent())
+                    .andExpect(content().string(""));
+
+            assertThat(requirePresent(eventRepository.findById(savedEventId), "Expected cancelled event")
+                    .isCancelled()).isTrue();
+
+            List<Map<String, Object>> notifications = jdbcTemplate.queryForList(
+                    "SELECT * FROM notifications WHERE resource_id = ? AND resource_type = 'EVENT' AND title = 'Event cancelled'",
+                    savedEventId);
+            assertThat(notifications).hasSize(1);
+            User secondUser = requirePresent(
+                    userRepository.findByIgnoreCaseEmail(UserConstants.SECOND_USER_EMAIL),
+                    "Expected second user to exist");
+            assertThat(notifications.getFirst().get("recipient_id")).isEqualTo(secondUser.getId());
+
+            mockMvc.perform(get(ApiConstants.EVENT_BY_ID_URL, savedEventId))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.status").value("CANCELLED"));
+        }
+
+        @Test
+        @DisplayName("When cancelling event without attendees should return HTTP 204 No Content and send no notifications")
+        public void whenCancellingEventWithoutAttendeesShouldReturnNoContentAndSendNoNotifications() throws Exception {
+            mockMvc.perform(post(ApiConstants.EVENT_CANCEL_URL, savedEventId)
+                            .header(ApiConstants.AUTHORIZATION_HEADER, firstUserJwt))
+                    .andExpect(status().isNoContent())
+                    .andExpect(content().string(""));
+
+            assertThat(requirePresent(eventRepository.findById(savedEventId), "Expected cancelled event")
+                    .isCancelled()).isTrue();
+
+            Integer cancellationNotifications = jdbcTemplate.queryForObject(
+                    "SELECT COUNT(*) FROM notifications WHERE resource_id = ? AND resource_type = 'EVENT' AND title = 'Event cancelled'",
+                    Integer.class,
+                    savedEventId);
+            assertThat(cancellationNotifications).isZero();
+        }
+
+        @Test
+        @DisplayName("When cancelling already cancelled event should return HTTP 409 Conflict")
+        public void whenCancellingAlreadyCancelledEventShouldReturnConflict() throws Exception {
+            mockMvc.perform(post(ApiConstants.EVENT_CANCEL_URL, savedEventId)
+                            .header(ApiConstants.AUTHORIZATION_HEADER, firstUserJwt))
+                    .andExpect(status().isNoContent());
+
+            mockMvc.perform(post(ApiConstants.EVENT_CANCEL_URL, savedEventId)
+                            .header(ApiConstants.AUTHORIZATION_HEADER, firstUserJwt))
+                    .andExpect(status().isConflict())
+                    .andExpect(jsonPath("$.code").value(ApiErrorCode.EVENT_ALREADY_CANCELLED))
+                    .andExpect(jsonPath("$.status").value(HttpStatus.CONFLICT.value()));
         }
     }
 

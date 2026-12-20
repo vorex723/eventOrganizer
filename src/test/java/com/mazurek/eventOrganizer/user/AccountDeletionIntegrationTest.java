@@ -29,9 +29,11 @@ import com.mazurek.eventOrganizer.file.File;
 import com.mazurek.eventOrganizer.file.FileRepository;
 import com.mazurek.eventOrganizer.jwt.DeviceType;
 import com.mazurek.eventOrganizer.jwt.RefreshTokenRepository;
+import com.mazurek.eventOrganizer.event.EventStatus;
 import com.mazurek.eventOrganizer.notification.domain.Notification;
 import com.mazurek.eventOrganizer.notification.domain.NotificationResourceType;
 import com.mazurek.eventOrganizer.notification.repository.NotificationRepository;
+import com.mazurek.eventOrganizer.testData.TestConstants.PaginationConstants;
 import com.mazurek.eventOrganizer.testData.AuthHelper;
 import com.mazurek.eventOrganizer.testData.TestFileContentFactory;
 import com.mazurek.eventOrganizer.testData.builders.AuthenticationRequestTestBuilder;
@@ -49,6 +51,7 @@ import org.springframework.test.context.ActiveProfiles;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.http.MediaType;
 import org.springframework.security.core.context.SecurityContextHolder;
+import org.springframework.data.domain.PageRequest;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -179,6 +182,8 @@ class AccountDeletionIntegrationTest {
             eventRepository.saveAndFlush(pastEvent);
 
             Event upcomingOwnedEvent = persistEvent(managedFirstUser, ONE_WEEK_FROM_NOW, "Upcoming owned event");
+            upcomingOwnedEvent.addAttendee(managedSecondUser);
+            eventRepository.saveAndFlush(upcomingOwnedEvent);
             Event attendedEvent = persistEvent(managedSecondUser, ONE_WEEK_FROM_NOW, "Attended event");
             attendedEvent.addAttendee(managedFirstUser);
             eventRepository.saveAndFlush(attendedEvent);
@@ -232,8 +237,15 @@ class AccountDeletionIntegrationTest {
         new TransactionTemplate(transactionManager).executeWithoutResult(status -> {
             assertThat(userRepository.existsById(firstUser.getId())).isFalse();
             assertThat(userRepository.existsById(secondUser.getId())).isTrue();
-            assertThat(eventRepository.existsById(fixture.upcomingEventId())).isFalse();
-            assertThat(notificationRepository.existsById(fixture.removedEventNotificationId())).isFalse();
+            // Upcoming owned events are soft-cancelled and detached, not hard-deleted,
+            // and existing notifications referencing them are preserved.
+            Event cancelledUpcomingEvent = requirePresent(eventRepository.findById(fixture.upcomingEventId()), "Expected event record in assertPersistenceState");
+            assertThat(cancelledUpcomingEvent.getOwner()).isNull();
+            assertThat(cancelledUpcomingEvent.getStatus()).isEqualTo(EventStatus.CANCELLED);
+            assertThat(notificationRepository.findByRecipientId(secondUser.getId(), PageRequest.of(PaginationConstants.PAGE_ZERO, PaginationConstants.DEFAULT_PAGE_SIZE)).getContent())
+                    .filteredOn(notification -> "Event cancelled".equals(notification.getTitle()))
+                    .hasSize(1);
+            assertThat(notificationRepository.existsById(fixture.removedEventNotificationId())).isTrue();
             assertThat(notificationRepository.existsById(fixture.deletedUserNotificationId())).isFalse();
 
             Event retainedPastEvent = requirePresent(eventRepository.findById(fixture.pastEventId()), "Expected event record in assertPersistenceState");

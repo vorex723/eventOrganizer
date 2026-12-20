@@ -30,7 +30,13 @@ public interface EventRepository extends JpaRepository<Event, UUID> {
 
     Page<Event> findByOwnerId(UUID id, Pageable pageable);
 
-    Page<Event> findByCityId(UUID cityId, Pageable pageable);
+    Page<Event> findByStatus(EventStatus status, Pageable pageable);
+
+    Page<Event> findByStatusAndEventStartDateGreaterThan(EventStatus status, Instant now, Pageable pageable);
+
+    Page<Event> findByCityIdAndStatus(UUID cityId, EventStatus status, Pageable pageable);
+
+    Page<Event> findByCityIdAndStatusAndEventStartDateGreaterThan(UUID cityId, EventStatus status, Instant now, Pageable pageable);
 
     @Query(
             value = """
@@ -54,17 +60,20 @@ public interface EventRepository extends JpaRepository<Event, UUID> {
             """)
     List<UUID> findAttendeeIdsByEventId(@Param("eventId") UUID eventId);
 
-    @Query("SELECT e FROM Event e JOIN e.tags t WHERE t.id = :tagId")
-    Page<Event> findByTagId(@Param("tagId") UUID tagId, Pageable pageable);
+    @Query("SELECT e FROM Event e JOIN e.tags t WHERE t.id = :tagId AND e.status = :status")
+    Page<Event> findByTagIdAndStatus(@Param("tagId") UUID tagId, @Param("status") EventStatus status, Pageable pageable);
+
+    @Query("SELECT e FROM Event e JOIN e.tags t WHERE t.id = :tagId AND e.status = :status AND e.eventStartDate > :now")
+    Page<Event> findByTagIdAndStatusAndEventStartDateGreaterThan(@Param("tagId") UUID tagId, @Param("status") EventStatus status, @Param("now") Instant now, Pageable pageable);
 
     @Query("SELECT e FROM Event e JOIN e.attendees u WHERE u.id = :id")
     Page<Event> findUserAttendingEventsByUserId(@Param("id") UUID id, Pageable pageable);
 
-    @Query("SELECT e FROM Event e JOIN e.attendees u WHERE u.id = :id AND e.eventStartDate > :now")
-    Page<Event> findUpcomingUserAttendingEventsByUserId(@Param("id") UUID id, @Param("now") Instant now, Pageable pageable);
+    @Query("SELECT e FROM Event e JOIN e.attendees u WHERE u.id = :id AND e.eventStartDate > :now AND e.status = :status")
+    Page<Event> findUpcomingUserAttendingEventsByUserId(@Param("id") UUID id, @Param("now") Instant now, @Param("status") EventStatus status, Pageable pageable);
 
-    @Query("SELECT e FROM Event e WHERE e.owner.id = :id AND e.eventStartDate > :now")
-    Page<Event> findUpcomingEventsByOwnerId(@Param("id") UUID id, @Param("now") Instant now, Pageable pageable);
+    @Query("SELECT e FROM Event e WHERE e.owner.id = :id AND e.eventStartDate > :now AND e.status = :status")
+    Page<Event> findUpcomingEventsByOwnerId(@Param("id") UUID id, @Param("now") Instant now, @Param("status") EventStatus status, Pageable pageable);
 
     @Query("""
     SELECT CASE WHEN COUNT(DISTINCT e) > 0 THEN true ELSE false END

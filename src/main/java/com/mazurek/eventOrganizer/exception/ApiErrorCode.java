@@ -43,6 +43,7 @@ public final class ApiErrorCode {
     public static final String EVENT_NOT_FOUND = "EVENT_NOT_FOUND";
     public static final String NOT_EVENT_OWNER = "NOT_EVENT_OWNER";
     public static final String EVENT_ALREADY_STARTED = "EVENT_ALREADY_STARTED";
+    public static final String EVENT_ALREADY_CANCELLED = "EVENT_ALREADY_CANCELLED";
     public static final String EVENT_OWNER_CANNOT_ATTEND = "EVENT_OWNER_CANNOT_ATTEND";
     public static final String ALREADY_ATTENDING_EVENT = "ALREADY_ATTENDING_EVENT";
     public static final String EVENT_FULL = "EVENT_FULL";

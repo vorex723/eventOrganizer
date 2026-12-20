@@ -23,6 +23,12 @@ public interface NotificationCommandService {
             String eventName
     );
 
+    void notifyEventCancelled(
+            UUID eventId,
+            Collection<UUID> recipientIds,
+            String eventName
+    );
+
     void notifyNewEventFile(
             UUID eventId,
             UUID fileId,

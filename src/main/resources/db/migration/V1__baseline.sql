@@ -74,6 +74,7 @@ CREATE TABLE events (
     user_id uuid,
     max_attendees integer,
     attendee_count integer NOT NULL DEFAULT 0 CHECK (attendee_count >= 0),
+    status varchar(20) NOT NULL DEFAULT 'SCHEDULED' CHECK (status IN ('SCHEDULED', 'CANCELLED')),
     CONSTRAINT chk_events_max_attendees CHECK (max_attendees IS NULL OR max_attendees >= 1),
     CONSTRAINT fk_events_city FOREIGN KEY (city_id) REFERENCES cities,
     CONSTRAINT fk_events_owner FOREIGN KEY (user_id) REFERENCES users ON DELETE SET NULL

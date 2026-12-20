@@ -77,6 +77,11 @@ public class Event {
     @Column(nullable = false)
     private int attendeeCount = 0;
 
+    @Enumerated(EnumType.STRING)
+    @Builder.Default
+    @Column(nullable = false, length = 20)
+    private EventStatus status = EventStatus.SCHEDULED;
+
     @Builder.Default
     @ManyToMany(fetch = FetchType.LAZY)
     @JoinTable(name = "event_tag", joinColumns = @JoinColumn(name = "event_id", nullable = false), inverseJoinColumns = @JoinColumn(name = "tag_id", nullable = false))
@@ -155,6 +160,15 @@ public class Event {
 
     public boolean hadPlace(Instant now) {
         return eventStartDate.isBefore(now);
+    }
+
+    public boolean isCancelled() {
+        return status == EventStatus.CANCELLED;
+    }
+
+    public void cancel(Instant now) {
+        this.status = EventStatus.CANCELLED;
+        this.lastUpdate = now;
     }
 
     public boolean containsThread(Thread thread) {

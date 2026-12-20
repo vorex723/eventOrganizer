@@ -6,7 +6,9 @@ import com.mazurek.eventOrganizer.city.CityRepository;
 import com.mazurek.eventOrganizer.event.dto.EventCreateDto;
 import com.mazurek.eventOrganizer.event.dto.EventAttendeePageDto;
 import com.mazurek.eventOrganizer.event.dto.EventDto;
+import com.mazurek.eventOrganizer.event.dto.EventOverviewDto;
 import com.mazurek.eventOrganizer.event.dto.EventOverviewPageDto;
+import com.mazurek.eventOrganizer.event.dto.EventUpdateDto;
 import com.mazurek.eventOrganizer.exception.auth.UserNotAuthenticatedException;
 import com.mazurek.eventOrganizer.exception.city.CityNotFoundException;
 import com.mazurek.eventOrganizer.exception.common.InvalidPageNumberException;
@@ -18,6 +20,7 @@ import com.mazurek.eventOrganizer.testData.AuthHelper;
 import com.mazurek.eventOrganizer.testData.TestDataInitializer;
 import com.mazurek.eventOrganizer.testData.builders.UserTestBuilder;
 import com.mazurek.eventOrganizer.testData.builders.dto.EventCreateDtoTestBuilder;
+import com.mazurek.eventOrganizer.testData.builders.dto.EventUpdateDtoTestBuilder;
 
 import com.mazurek.eventOrganizer.user.User;
 import com.mazurek.eventOrganizer.user.UserRepository;
@@ -55,7 +58,7 @@ import static org.mockito.Mockito.doThrow;
 public class EventServiceIntegrationTest {
 
 
-    private EventCreateDto eventUpdateDto;
+    private EventUpdateDto eventUpdateDto;
 
     @Autowired
     private EventService eventService;
@@ -371,7 +374,7 @@ public class EventServiceIntegrationTest {
                     .collect(Collectors.toMap(Event::getId, event -> event.getCity().getTimeZoneId()));
             assertThat(expectedTimeZones.values()).hasSize(2).doesNotHaveDuplicates();
 
-            EventOverviewPageDto result = eventService.getEvents(PaginationConstants.PAGE_ZERO);
+            EventOverviewPageDto result = eventService.getEvents(PaginationConstants.PAGE_ZERO, true);
 
             assertThat(result).isNotNull();
             SoftAssertions.assertSoftly(softly -> {
@@ -379,8 +382,8 @@ public class EventServiceIntegrationTest {
                         .as("Should return persisted events")
                         .hasSize(2);
                 softly.assertThat(result.getEvents().stream().map(event -> event.getId()).toList())
-                        .as("Should return correct event ids")
-                        .containsExactly(secondEventId, firstEventId);
+                        .as("Should return correct event ids soonest first")
+                        .containsExactly(firstEventId, secondEventId);
                 softly.assertThat(result.getEvents())
                         .as("Should include the persisted city timezone for each event, independently of its owner")
                         .allSatisfy(event -> softly.assertThat(event.getTimeZone())
@@ -404,7 +407,7 @@ public class EventServiceIntegrationTest {
         @Test
         @DisplayName("When getting events should return empty page if no events exist")
         public void whenGettingEventsShouldReturnEmptyPageIfNoEventsExist() {
-            EventOverviewPageDto result = eventService.getEvents(PaginationConstants.PAGE_ZERO);
+            EventOverviewPageDto result = eventService.getEvents(PaginationConstants.PAGE_ZERO, true);
 
             SoftAssertions.assertSoftly(softly -> {
                 softly.assertThat(result.getEvents())
@@ -431,8 +434,120 @@ public class EventServiceIntegrationTest {
         @Test
         @DisplayName("When getting events should throw InvalidPageNumberException if page is negative")
         public void whenGettingEventsShouldThrowInvalidPageNumberExceptionIfPageIsNegative() {
-            assertThatThrownBy(() -> eventService.getEvents(PaginationConstants.PAGE_MINUS_ONE))
+            assertThatThrownBy(() -> eventService.getEvents(PaginationConstants.PAGE_MINUS_ONE, true))
                     .isInstanceOf(InvalidPageNumberException.class);
+        }
+
+        @Test
+        @DisplayName("When getting upcoming events should exclude past events but include them when upcoming flag is false")
+        public void whenGettingUpcomingEventsShouldExcludePastEventsButIncludeThemWhenUpcomingFlagIsFalse() {
+            UUID eventId = testDataInitializer.setupFirstEvent();
+            Event pastEvent = eventRepository.findById(eventId).orElseThrow(EventNotFoundException::new);
+            pastEvent.setEventStartDate(TimeConstants.ONE_WEEK_AGO);
+            eventRepository.save(pastEvent);
+
+            assertThat(eventService.getEvents(PaginationConstants.PAGE_ZERO, true).getEvents())
+                    .as("Upcoming feed should exclude past events")
+                    .isEmpty();
+            assertThat(eventService.getEvents(PaginationConstants.PAGE_ZERO, false).getEvents().stream()
+                    .map(EventOverviewDto::getId).toList())
+                    .as("All-events feed should include past events")
+                    .containsExactly(eventId);
+        }
+
+        @Test
+        @DisplayName("When getting events should exclude cancelled events in both upcoming modes")
+        public void whenGettingEventsShouldExcludeCancelledEventsInBothUpcomingModes() {
+            UUID eventId = testDataInitializer.setupFirstEvent();
+            Event cancelledEvent = eventRepository.findById(eventId).orElseThrow(EventNotFoundException::new);
+            cancelledEvent.setStatus(EventStatus.CANCELLED);
+            eventRepository.save(cancelledEvent);
+
+            assertThat(eventService.getEvents(PaginationConstants.PAGE_ZERO, true).getEvents())
+                    .as("Upcoming feed should exclude cancelled events")
+                    .isEmpty();
+            assertThat(eventService.getEvents(PaginationConstants.PAGE_ZERO, false).getEvents())
+                    .as("All-events feed should exclude cancelled events")
+                    .isEmpty();
+        }
+
+        @Test
+        @DisplayName("When getting city events should return upcoming scheduled events soonest first and exclude cancelled events")
+        public void whenGettingCityEventsShouldReturnUpcomingScheduledEventsSoonestFirstAndExcludeCancelledEvents() {
+            UUID firstEventId = testDataInitializer.setupFirstEvent();
+            authHelper.setupSecurityContextForFirstUser();
+            UUID earlierEventId = eventService.createEvent(EventCreateDtoTestBuilder.firstEvent()
+                    .eventStartDate(TimeConstants.NOW.plus(3, ChronoUnit.DAYS))
+                    .build()).getId();
+            SecurityContextHolder.clearContext();
+            UUID warsawId = requirePresent(
+                    cityRepository.findByExternalId(com.mazurek.eventOrganizer.testData.TestCityData.externalId(CitiesConstants.WARSAW_NAME)),
+                    "Expected Warsaw city").getId();
+
+            assertThat(eventService.getCityEventsByCityId(warsawId, PaginationConstants.PAGE_ZERO, true).getEvents().stream()
+                    .map(EventOverviewDto::getId).toList())
+                    .as("City feed should return upcoming events soonest first")
+                    .containsExactly(earlierEventId, firstEventId);
+
+            Event cancelledEvent = eventRepository.findById(firstEventId).orElseThrow(EventNotFoundException::new);
+            cancelledEvent.setStatus(EventStatus.CANCELLED);
+            eventRepository.save(cancelledEvent);
+
+            assertThat(eventService.getCityEventsByCityId(warsawId, PaginationConstants.PAGE_ZERO, true).getEvents().stream()
+                    .map(EventOverviewDto::getId).toList())
+                    .as("City upcoming feed should exclude cancelled events")
+                    .containsExactly(earlierEventId);
+            assertThat(eventService.getCityEventsByCityId(warsawId, PaginationConstants.PAGE_ZERO, false).getEvents().stream()
+                    .map(EventOverviewDto::getId).toList())
+                    .as("City all-events feed should exclude cancelled events")
+                    .containsExactly(earlierEventId);
+        }
+
+        @Test
+        @DisplayName("When getting tag events should return upcoming scheduled events soonest first and exclude cancelled events")
+        public void whenGettingTagEventsShouldReturnUpcomingScheduledEventsSoonestFirstAndExcludeCancelledEvents() {
+            UUID firstEventId = testDataInitializer.setupFirstEvent();
+            authHelper.setupSecurityContextForFirstUser();
+            UUID earlierEventId = eventService.createEvent(EventCreateDtoTestBuilder.firstEvent()
+                    .eventStartDate(TimeConstants.NOW.plus(3, ChronoUnit.DAYS))
+                    .build()).getId();
+            SecurityContextHolder.clearContext();
+
+            assertThat(eventService.getTagEventsByTagName(TagConstants.FIRST_TAG_NAME, PaginationConstants.PAGE_ZERO, true).getEvents().stream()
+                    .map(EventOverviewDto::getId).toList())
+                    .as("Tag feed should return upcoming events soonest first")
+                    .containsExactly(earlierEventId, firstEventId);
+
+            Event cancelledEvent = eventRepository.findById(firstEventId).orElseThrow(EventNotFoundException::new);
+            cancelledEvent.setStatus(EventStatus.CANCELLED);
+            eventRepository.save(cancelledEvent);
+
+            assertThat(eventService.getTagEventsByTagName(TagConstants.FIRST_TAG_NAME, PaginationConstants.PAGE_ZERO, true).getEvents().stream()
+                    .map(EventOverviewDto::getId).toList())
+                    .as("Tag upcoming feed should exclude cancelled events")
+                    .containsExactly(earlierEventId);
+            assertThat(eventService.getTagEventsByTagName(TagConstants.FIRST_TAG_NAME, PaginationConstants.PAGE_ZERO, false).getEvents().stream()
+                    .map(EventOverviewDto::getId).toList())
+                    .as("Tag all-events feed should exclude cancelled events")
+                    .containsExactly(earlierEventId);
+        }
+
+        @Test
+        @DisplayName("When getting owned events should keep cancelled history when upcoming flag is false but exclude it when true")
+        public void whenGettingOwnedEventsShouldKeepCancelledHistoryWhenUpcomingFlagIsFalse() {
+            UUID eventId = testDataInitializer.setupFirstEvent();
+            Event cancelledEvent = eventRepository.findById(eventId).orElseThrow(EventNotFoundException::new);
+            UUID ownerId = cancelledEvent.getOwner().getId();
+            cancelledEvent.setStatus(EventStatus.CANCELLED);
+            eventRepository.save(cancelledEvent);
+
+            assertThat(eventService.getUserEventsByUserId(ownerId, PaginationConstants.PAGE_ZERO, true).getEvents())
+                    .as("Upcoming owned feed should exclude cancelled events")
+                    .isEmpty();
+            assertThat(eventService.getUserEventsByUserId(ownerId, PaginationConstants.PAGE_ZERO, false).getEvents().stream()
+                    .map(EventOverviewDto::getId).toList())
+                    .as("All owned events should keep cancelled history")
+                    .containsExactly(eventId);
         }
     }
 
@@ -481,6 +596,26 @@ public class EventServiceIntegrationTest {
                     PaginationConstants.PAGE_MINUS_ONE,
                     false))
                     .isInstanceOf(InvalidPageNumberException.class);
+        }
+
+        @Test
+        @DisplayName("When getting current user attending events should exclude cancelled events when upcoming and include them with cancelled status otherwise")
+        public void whenGettingCurrentUserAttendingEventsShouldExcludeCancelledEventsWhenUpcomingAndIncludeThemOtherwise() {
+            UUID eventId = testDataInitializer.setupFirstEvent();
+            authHelper.setupSecurityContextForSecondUser();
+            eventService.addAttendeeToEvent(eventId);
+
+            Event cancelledEvent = eventRepository.findById(eventId).orElseThrow();
+            cancelledEvent.setStatus(EventStatus.CANCELLED);
+            eventRepository.save(cancelledEvent);
+
+            EventOverviewPageDto upcomingResult = eventService.getCurrentUserAttendingEvents(PaginationConstants.PAGE_ZERO, true);
+            assertThat(upcomingResult.getEvents()).extracting("id").doesNotContain(eventId);
+
+            EventOverviewPageDto allResult = eventService.getCurrentUserAttendingEvents(PaginationConstants.PAGE_ZERO, false);
+            assertThat(allResult.getEvents()).hasSize(1);
+            assertThat(allResult.getEvents().getFirst().getId()).isEqualTo(eventId);
+            assertThat(allResult.getEvents().getFirst().getStatus()).isEqualTo(EventStatus.CANCELLED);
         }
     }
 
@@ -644,7 +779,7 @@ public class EventServiceIntegrationTest {
 
             savedEventId = testDataInitializer.setupFirstEvent();
             authHelper.setupSecurityContextForFirstUser();
-            eventUpdateDto = EventCreateDtoTestBuilder.updatedEvent().build();
+            eventUpdateDto = EventUpdateDtoTestBuilder.updatedEvent().build();
         }
 
         @Test
@@ -838,6 +973,40 @@ public class EventServiceIntegrationTest {
                     .isEqualTo(TagConstants.REPLACEMENT_EVENT_TAGS);
         }
 
+
+        @Test
+        @DisplayName("When updating event with unchanged start date within 48 hours should allow the change")
+        public void whenUpdatingEventWithUnchangedStartDateWithin48HoursShouldAllowTheChange() {
+            Event eventToUpdate = eventRepository.findById(savedEventId).orElseThrow(EventNotFoundException::new);
+            eventToUpdate.setEventStartDate(TimeConstants.NOW.plus(1, ChronoUnit.HOURS));
+            eventRepository.save(eventToUpdate);
+            eventUpdateDto.setEventStartDate(TimeConstants.NOW.plus(1, ChronoUnit.HOURS));
+
+            EventDto eventDto = eventService.updateEvent(eventUpdateDto, savedEventId);
+
+            assertThat(eventDto.getEventStartDate()).isEqualTo(TimeConstants.NOW.plus(1, ChronoUnit.HOURS));
+        }
+
+        @Test
+        @DisplayName("When updating event to a changed start date within 48 hours should throw EventStartDateTooSoonException and preserve state")
+        public void whenUpdatingEventToChangedStartDateWithin48HoursShouldThrowAndPreserveState() {
+            var beforeWrite = eventWriteState();
+            eventUpdateDto.setEventStartDate(TimeConstants.NOW.plus(1, ChronoUnit.HOURS));
+
+            assertThatThrownBy(() -> eventService.updateEvent(eventUpdateDto, savedEventId))
+                    .isInstanceOf(EventStartDateTooSoonException.class);
+
+            assertThat(eventWriteState()).as("Rejected service write must preserve committed state").isEqualTo(beforeWrite);
+        }
+
+        @Test
+        @DisplayName("When updating event to exactly 48 hours ahead should throw EventStartDateTooSoonException")
+        public void whenUpdatingEventToExactly48HoursAheadShouldThrowEventStartDateTooSoonException() {
+            eventUpdateDto.setEventStartDate(TimeConstants.TWO_DAYS_FROM_NOW);
+
+            assertThatThrownBy(() -> eventService.updateEvent(eventUpdateDto, savedEventId))
+                    .isInstanceOf(EventStartDateTooSoonException.class);
+        }
 
         @Test
         @DisplayName("When updating event should normalize and deduplicate tags without mutating the input DTO")

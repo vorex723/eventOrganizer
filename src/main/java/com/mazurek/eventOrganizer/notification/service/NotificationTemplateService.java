@@ -7,5 +7,6 @@ public interface NotificationTemplateService {
     NotificationTemplate buildNewEventThread(String creatorFullName);
     NotificationTemplate buildThreadReply(String replierFullName);
     NotificationTemplate buildEventUpdate(String eventName);
+    NotificationTemplate buildEventCancelled(String eventName);
     NotificationTemplate buildNewEventFile(String uploaderFullName);
 }

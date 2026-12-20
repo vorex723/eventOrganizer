@@ -5,6 +5,7 @@ import com.mazurek.eventOrganizer.DeletionService;
 import com.mazurek.eventOrganizer.auth.AuthenticationService;
 import com.mazurek.eventOrganizer.auth.dto.AuthenticationRequest;
 import com.mazurek.eventOrganizer.event.EventRepository;
+import com.mazurek.eventOrganizer.event.EventStatus;
 import com.mazurek.eventOrganizer.event.EventService;
 import com.mazurek.eventOrganizer.exception.ApiErrorCode;
 import com.mazurek.eventOrganizer.exception.user.InvalidPasswordException;
@@ -353,6 +354,35 @@ public class UserControllerIntegrationTest {
                     .andExpect(jsonPath("$.events[*].id").value(org.hamcrest.Matchers.hasItems(
                             upcomingEventId.toString(),
                             pastEventId.toString())));
+        }
+
+        @Test
+        @DisplayName("When getting user events with upcoming=false should include cancelled events with cancelled status")
+        public void whenGettingUserEventsWithUpcomingFalseShouldIncludeCancelledEventsWithCancelledStatus() throws Exception {
+            UUID upcomingEventId = testDataInitializer.setupFirstEvent();
+            UUID cancelledEventId = testDataInitializer.setupFirstEvent();
+            var cancelledEvent = requirePresent(eventRepository.findById(cancelledEventId), "Expected event record");
+            cancelledEvent.setStatus(EventStatus.CANCELLED);
+            eventRepository.save(cancelledEvent);
+
+            mockMvc.perform(get(ApiConstants.USER_EVENTS_URL, firstUserId)
+                            .param("page", String.valueOf(PaginationConstants.PAGE_ZERO))
+                            .param("upcoming", String.valueOf(true))
+                            .header(ApiConstants.AUTHORIZATION_HEADER, firstUserJwt))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.events[*].id").value(org.hamcrest.Matchers.hasItem(upcomingEventId.toString())))
+                    .andExpect(jsonPath("$.events[*].id").value(org.hamcrest.Matchers.not(org.hamcrest.Matchers.hasItem(cancelledEventId.toString()))));
+
+            mockMvc.perform(get(ApiConstants.USER_EVENTS_URL, firstUserId)
+                            .param("page", String.valueOf(PaginationConstants.PAGE_ZERO))
+                            .param("upcoming", String.valueOf(false))
+                            .header(ApiConstants.AUTHORIZATION_HEADER, firstUserJwt))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.events[*].id").value(org.hamcrest.Matchers.hasItems(
+                            upcomingEventId.toString(),
+                            cancelledEventId.toString())))
+                    .andExpect(jsonPath("$.events[?(@.id == '" + cancelledEventId + "')].status")
+                            .value(org.hamcrest.Matchers.hasItem("CANCELLED")));
         }
     }
 

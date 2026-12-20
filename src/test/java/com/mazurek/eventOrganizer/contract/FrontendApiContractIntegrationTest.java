@@ -46,6 +46,10 @@ import org.springframework.test.web.servlet.MvcResult;
 import org.springframework.test.web.servlet.ResultActions;
 import tools.jackson.databind.ObjectMapper;
 
+import static org.hamcrest.Matchers.everyItem;
+import static org.hamcrest.Matchers.hasSize;
+import static org.hamcrest.Matchers.is;
+
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
@@ -273,6 +277,62 @@ class FrontendApiContractIntegrationTest {
                 .andExpect(jsonPath("$.totalElements").value(1))
                 .andExpect(jsonPath("$.totalPages").value(1))
                 .andExpect(jsonPath("$.lastPage").value(true));
+    }
+
+    @Test
+    void whenCancellingEventShouldReturnNoContentAndExposeCancelledStatus() throws Exception {
+        MvcResult createResult = mockMvc.perform(post(EVENTS_URL)
+                        .header(AUTHORIZATION_HEADER, firstUserJwt)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(EventCreateDtoTestBuilder.firstEvent().build())))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.status").value("SCHEDULED"))
+                .andReturn();
+        EventDto createdEvent = objectMapper.readValue(createResult.getResponse().getContentAsString(), EventDto.class);
+
+        mockMvc.perform(post(EVENT_ATTEND_URL, createdEvent.getId())
+                        .header(AUTHORIZATION_HEADER, secondUserJwt))
+                .andExpect(status().isNoContent());
+
+        mockMvc.perform(post(EVENT_CANCEL_URL, createdEvent.getId())
+                        .header(AUTHORIZATION_HEADER, firstUserJwt))
+                .andExpect(status().isNoContent())
+                .andExpect(content().string(""));
+
+        mockMvc.perform(get(EVENT_BY_ID_URL, createdEvent.getId()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("CANCELLED"));
+
+        mockMvc.perform(get(EVENTS_URL))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.events", hasSize(0)));
+        mockMvc.perform(get(EVENTS_URL).param("upcoming", "false"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.events", hasSize(0)));
+    }
+
+    @Test
+    void whenListingEventsByDefaultShouldReturnUpcomingEventsSoonestFirstWithStatus() throws Exception {
+        mockMvc.perform(post(EVENTS_URL)
+                        .header(AUTHORIZATION_HEADER, firstUserJwt)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(EventCreateDtoTestBuilder.firstEvent().build())))
+                .andExpect(status().isCreated());
+        mockMvc.perform(post(EVENTS_URL)
+                        .header(AUTHORIZATION_HEADER, firstUserJwt)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(EventCreateDtoTestBuilder.firstEvent()
+                                .name(com.mazurek.eventOrganizer.testData.TestConstants.EventConstants.SECOND_EVENT_NAME)
+                                .eventStartDate(com.mazurek.eventOrganizer.testData.TestConstants.TimeConstants.NOW.plus(3, java.time.temporal.ChronoUnit.DAYS))
+                                .build())))
+                .andExpect(status().isCreated());
+
+        mockMvc.perform(get(EVENTS_URL))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.events", hasSize(2)))
+                .andExpect(jsonPath("$.events[0].name").value(com.mazurek.eventOrganizer.testData.TestConstants.EventConstants.SECOND_EVENT_NAME))
+                .andExpect(jsonPath("$.events[0].status").value("SCHEDULED"))
+                .andExpect(jsonPath("$.events[*].status", everyItem(is("SCHEDULED"))));
     }
 
     @Test
