@@ -280,6 +280,31 @@ public class ThreadServiceImplUnitTest {
         }
 
         @Test
+        @DisplayName("When attendee creates thread in ownerless event should succeed and notify attendees except the author")
+        void whenAttendeeCreatesThreadInOwnerlessEventShouldNotifyAttendeesExceptAuthor() {
+            event.setOwner(null);
+            Thread savedThread = ThreadTestBuilder.firstThread()
+                    .owner(secondUser)
+                    .event(event)
+                    .build();
+            when(eventRepository.findById(EventConstants.FIRST_EVENT_ID)).thenReturn(eventOptional);
+            when(authenticationService.getCurrentUser()).thenReturn(secondUser);
+            when(eventRepository.isUserAttendeeOrOwner(secondUser.getId(), EventConstants.FIRST_EVENT_ID)).thenReturn(true);
+            when(eventRepository.findAttendeeIdsByEventId(EventConstants.FIRST_EVENT_ID))
+                    .thenReturn(List.of(firstUser.getId(), secondUser.getId()));
+            when(threadRepository.save(any(Thread.class))).thenReturn(savedThread);
+
+            threadService.createThreadInEvent(threadCreateDto, EventConstants.FIRST_EVENT_ID);
+
+            verify(notificationCommandService, times(1)).notifyNewEventThread(
+                    EventConstants.FIRST_EVENT_ID,
+                    ThreadConstants.FIRST_THREAD_ID,
+                    List.of(firstUser.getId()),
+                    secondUser.getFullName()
+            );
+        }
+
+        @Test
         @DisplayName("When event attendee creates thread should notify event owner and exclude creator")
         void whenEventAttendeeCreatesThreadShouldNotifyEventOwnerAndExcludeCreator() {
             Thread savedThread = ThreadTestBuilder.firstThread()

@@ -56,6 +56,8 @@ import java.util.Map;
 import java.util.UUID;
 
 import static com.mazurek.eventOrganizer.testData.TestConstants.*;
+import static com.mazurek.eventOrganizer.testData.TestConstants.UserConstants.DELETED_USER_FIRST_NAME;
+import static com.mazurek.eventOrganizer.testData.TestConstants.UserConstants.DELETED_USER_LAST_NAME;
 import static com.mazurek.eventOrganizer.testData.TestFailureHelper.requirePresent;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.SoftAssertions.assertSoftly;
@@ -164,6 +166,13 @@ public class EventControllerIntegrationTest {
 
     private String toJsonTimestamp(Instant instant) {
         return instant.toString();
+    }
+
+    private void setupOwnerlessCancelledEvent(UUID eventId) {
+        Event event = requirePresent(eventRepository.findById(eventId), "Expected event to exist after setup");
+        event.setOwner(null);
+        event.setStatus(EventStatus.CANCELLED);
+        eventRepository.save(event);
     }
 
     private Set<String> findTagNamesByEventId(UUID eventId) {
@@ -483,6 +492,19 @@ public class EventControllerIntegrationTest {
                     .andExpect(jsonPath("$.eventStartDate").value(toJsonTimestamp(expectedStartDate)))
                     .andExpect(jsonPath("$.createDate").isNotEmpty())
                     .andExpect(jsonPath("$.lastUpdate").isNotEmpty());
+        }
+
+        @Test
+        @DisplayName("When getting ownerless cancelled event by id should return HTTP 200 OK with cancelled status and deleted-user owner")
+        public void whenGettingOwnerlessCancelledEventByIdShouldReturnOkWithDeletedUserOwner() throws Exception {
+            setupOwnerlessCancelledEvent(savedEventId);
+
+            mockMvc.perform(get(ApiConstants.EVENT_BY_ID_URL, savedEventId))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.status").value(EventStatus.CANCELLED.name()))
+                    .andExpect(jsonPath("$.owner.id").doesNotExist())
+                    .andExpect(jsonPath("$.owner.firstName").value(DELETED_USER_FIRST_NAME))
+                    .andExpect(jsonPath("$.owner.lastName").value(DELETED_USER_LAST_NAME));
         }
     }
 
@@ -861,6 +883,28 @@ public class EventControllerIntegrationTest {
                     .andExpect(content().contentType(MediaType.APPLICATION_JSON))
                     .andExpect(jsonPath("$.status").value(HttpStatus.CONFLICT.value()))
                     .andExpect(jsonPath("$.message").value(EventAlreadyCancelledException.DEFAULT_MESSAGE));
+
+            assertThat(eventWriteState())
+                    .as("Rejected request must preserve persisted state")
+                    .isEqualTo(beforeWrite);
+        }
+
+        @Test
+        @DisplayName("When updating ownerless cancelled event should return HTTP 403 Forbidden")
+        public void whenUpdatingOwnerlessCancelledEventShouldReturnForbidden() throws Exception {
+            setupOwnerlessCancelledEvent(savedEventId);
+
+            var beforeWrite = eventWriteState();
+
+            mockMvc.perform(put(ApiConstants.EVENT_BY_ID_URL, savedEventId)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content(objectMapper.writeValueAsString(updateEventDto))
+                            .header(ApiConstants.AUTHORIZATION_HEADER, firstUserJwt))
+                    .andExpect(status().isForbidden())
+                    .andExpect(jsonPath("$.code").value(ApiErrorCode.NOT_EVENT_OWNER))
+                    .andExpect(content().contentType(MediaType.APPLICATION_JSON))
+                    .andExpect(jsonPath("$.status").value(HttpStatus.FORBIDDEN.value()))
+                    .andExpect(jsonPath("$.message").value(NotEventOwnerException.DEFAULT_MESSAGE));
 
             assertThat(eventWriteState())
                     .as("Rejected request must preserve persisted state")
@@ -1673,6 +1717,25 @@ public class EventControllerIntegrationTest {
                     .andExpect(status().isConflict())
                     .andExpect(jsonPath("$.code").value(ApiErrorCode.EVENT_ALREADY_CANCELLED))
                     .andExpect(jsonPath("$.status").value(HttpStatus.CONFLICT.value()));
+        }
+
+        @Test
+        @DisplayName("When cancelling ownerless cancelled event should return HTTP 403 Forbidden")
+        public void whenCancellingOwnerlessCancelledEventShouldReturnForbidden() throws Exception {
+            setupOwnerlessCancelledEvent(savedEventId);
+
+            var beforeWrite = eventWriteState();
+
+            mockMvc.perform(post(ApiConstants.EVENT_CANCEL_URL, savedEventId)
+                            .header(ApiConstants.AUTHORIZATION_HEADER, firstUserJwt))
+                    .andExpect(status().isForbidden())
+                    .andExpect(jsonPath("$.code").value(ApiErrorCode.NOT_EVENT_OWNER))
+                    .andExpect(jsonPath("$.status").value(HttpStatus.FORBIDDEN.value()))
+                    .andExpect(jsonPath("$.message").value(NotEventOwnerException.DEFAULT_MESSAGE));
+
+            assertThat(eventWriteState())
+                    .as("Rejected request must preserve persisted state")
+                    .isEqualTo(beforeWrite);
         }
     }
 

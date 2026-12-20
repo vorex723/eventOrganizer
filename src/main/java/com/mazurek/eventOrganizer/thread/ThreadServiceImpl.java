@@ -63,7 +63,7 @@ public class ThreadServiceImpl implements ThreadService{
         Thread savedThread = threadRepository.save(newThread);
 
         List<UUID> recipientIds = new ArrayList<>(eventRepository.findAttendeeIdsByEventId(eventId));
-        if (!event.getOwner().equals(threadOwner))
+        if (event.getOwner() != null && !event.isOwnedBy(threadOwner))
             recipientIds.add(event.getOwner().getId());
         recipientIds.removeIf(id -> threadOwner.getId().equals(id));
         recipientIds = recipientIds.stream().distinct().toList();

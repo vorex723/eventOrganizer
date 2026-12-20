@@ -151,7 +151,8 @@ public class FileService {
         File savedFile = fileRepository.save(fileToSave);
 
         List<UUID> recipientIds = new ArrayList<>(eventRepository.findAttendeeIdsByEventId(eventId));
-        recipientIds.add(event.getOwner().getId());
+        if (event.getOwner() != null && !event.isOwnedBy(uploadingUser))
+            recipientIds.add(event.getOwner().getId());
         recipientIds.removeIf(userId -> userId.equals(uploadingUser.getId()));
         recipientIds = recipientIds.stream().distinct().toList();
 

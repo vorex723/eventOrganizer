@@ -112,6 +112,12 @@ class EventServiceImplUnitTest {
         eventCreateDto = EventCreateDtoTestBuilder.firstEvent().build();
     }
 
+    private void setupOwnerlessCancelledEvent() {
+        event.setOwner(null);
+        event.cancel(TimeConstants.NOW);
+        when(eventRepository.findByIdForUpdate(EventConstants.FIRST_EVENT_ID)).thenReturn(eventOptional);
+    }
+
     @Nested
     @DisplayName("Get event by id tests:")
     class GetEventByIdTests {
@@ -842,6 +848,31 @@ class EventServiceImplUnitTest {
         }
 
         @Test
+        @DisplayName("When updating ownerless cancelled event should throw NotEventOwnerException")
+        public void whenUpdatingOwnerlessCancelledEventShouldThrowNotEventOwnerException() {
+            setupOwnerlessCancelledEvent();
+            when(authenticationService.getCurrentUser()).thenReturn(secondUser);
+
+            assertThatThrownBy(() -> eventService.updateEvent(updatedEventDto, EventConstants.FIRST_EVENT_ID))
+                    .isInstanceOf(NotEventOwnerException.class);
+
+            verify(eventRepository, never()).save(any(Event.class));
+        }
+
+        @Test
+        @DisplayName("When updating ownerless past event should throw EventAlreadyHadPlaceException")
+        public void whenUpdatingOwnerlessPastEventShouldThrowEventAlreadyHadPlaceException() {
+            event.setOwner(null);
+            event.setEventStartDate(TimeConstants.ONE_WEEK_AGO);
+            when(eventRepository.findByIdForUpdate(EventConstants.FIRST_EVENT_ID)).thenReturn(eventOptional);
+
+            assertThatThrownBy(() -> eventService.updateEvent(updatedEventDto, EventConstants.FIRST_EVENT_ID))
+                    .isInstanceOf(EventAlreadyHadPlaceException.class);
+
+            verify(eventRepository, never()).save(any(Event.class));
+        }
+
+        @Test
         @DisplayName("When updating event should save it with all updated fields")
         public void whenUpdatingEventShouldSaveItWithAllUpdatedFields() {
             event.setCreateDate(TimeConstants.ONE_WEEK_AGO);
@@ -1132,6 +1163,41 @@ class EventServiceImplUnitTest {
         void whenRemovingAttendeeFromCancelledEventShouldThrowEventAlreadyCancelledException() {
             event.cancel(TimeConstants.NOW);
             when(eventRepository.findByIdForUpdate(EventConstants.FIRST_EVENT_ID)).thenReturn(eventOptional);
+
+            assertThatThrownBy(() -> eventService.removeAttendeeFromEvent(EventConstants.FIRST_EVENT_ID))
+                    .isInstanceOf(EventAlreadyCancelledException.class);
+
+            verify(eventRepository, never()).save(any(Event.class));
+        }
+
+        @Test
+        @DisplayName("When cancelling ownerless cancelled event should throw NotEventOwnerException")
+        void whenCancellingOwnerlessCancelledEventShouldThrowNotEventOwnerException() {
+            setupOwnerlessCancelledEvent();
+            when(authenticationService.getCurrentUser()).thenReturn(secondUser);
+
+            assertThatThrownBy(() -> eventService.cancelEvent(EventConstants.FIRST_EVENT_ID))
+                    .isInstanceOf(NotEventOwnerException.class);
+
+            verify(eventRepository, never()).save(any(Event.class));
+            verifyNoInteractions(notificationCommandService);
+        }
+
+        @Test
+        @DisplayName("When adding attendee to ownerless cancelled event should throw EventAlreadyCancelledException")
+        void whenAddingAttendeeToOwnerlessCancelledEventShouldThrowEventAlreadyCancelledException() {
+            setupOwnerlessCancelledEvent();
+
+            assertThatThrownBy(() -> eventService.addAttendeeToEvent(EventConstants.FIRST_EVENT_ID))
+                    .isInstanceOf(EventAlreadyCancelledException.class);
+
+            verify(eventRepository, never()).save(any(Event.class));
+        }
+
+        @Test
+        @DisplayName("When removing attendee from ownerless cancelled event should throw EventAlreadyCancelledException")
+        void whenRemovingAttendeeFromOwnerlessCancelledEventShouldThrowEventAlreadyCancelledException() {
+            setupOwnerlessCancelledEvent();
 
             assertThatThrownBy(() -> eventService.removeAttendeeFromEvent(EventConstants.FIRST_EVENT_ID))
                     .isInstanceOf(EventAlreadyCancelledException.class);

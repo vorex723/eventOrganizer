@@ -104,7 +104,7 @@ public class TestConstants {
         public static final UUID DELETED_USER_ID = UUID.fromString("dddddddd-dddd-dddd-dddd-dddddddddddd");
         public static final String DELETED_USER_EMAIL = "deleted.user@system.internal";
         public static final String DELETED_USER_FIRST_NAME = "Deleted";
-        public static final String DELETED_USER_LAST_NAME = "User";
+        public static final String DELETED_USER_LAST_NAME = "user";
     }
 
     public static class CitiesConstants {

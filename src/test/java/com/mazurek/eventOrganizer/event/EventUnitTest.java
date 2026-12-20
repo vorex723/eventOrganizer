@@ -45,6 +45,32 @@ class EventUnitTest {
     }
 
     @Test
+    @DisplayName("When checking if event is owned by user should return true for the owner")
+    void whenCheckingIfEventIsOwnedByOwnerShouldReturnTrue() {
+        assertThat(event.isOwnedBy(firstOwner)).isTrue();
+    }
+
+    @Test
+    @DisplayName("When checking if event is owned by user should return false for another user")
+    void whenCheckingIfEventIsOwnedByOtherUserShouldReturnFalse() {
+        assertThat(event.isOwnedBy(secondOwner)).isFalse();
+    }
+
+    @Test
+    @DisplayName("When checking if ownerless event is owned by user should return false")
+    void whenCheckingIfOwnerlessEventIsOwnedByUserShouldReturnFalse() {
+        event.setOwner(null);
+
+        assertThat(event.isOwnedBy(firstOwner)).isFalse();
+    }
+
+    @Test
+    @DisplayName("When checking if event is owned by null user should return false")
+    void whenCheckingIfEventIsOwnedByNullUserShouldReturnFalse() {
+        assertThat(event.isOwnedBy(null)).isFalse();
+    }
+
+    @Test
     @DisplayName("When setting owner should replace the owning-side reference")
     void whenSettingOwnerShouldReplaceOwnerReference() {
         event.setOwner(secondOwner);

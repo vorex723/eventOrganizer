@@ -392,6 +392,25 @@ public class FileServiceUnitTest {
         }
 
         @Test
+        @DisplayName("When attendee uploads file to ownerless event should succeed and notify attendees except the uploader")
+        void whenAttendeeUploadsFileToOwnerlessEventShouldNotifyAttendeesExceptUploader() throws IOException {
+            event.setOwner(null);
+            setupSuccessfulFileUploadMocks(secondUser);
+            when(eventRepository.findAttendeeIdsByEventId(EventConstants.FIRST_EVENT_ID))
+                    .thenReturn(List.of(secondUser.getId(), firstUser.getId()));
+
+            fileService.uploadFileToEvent(fileUploadDto, EventConstants.FIRST_EVENT_ID);
+
+            verify(fileRepository).save(any(File.class));
+            verify(notificationCommandService).notifyNewEventFile(
+                    EventConstants.FIRST_EVENT_ID,
+                    saveFileReturn.getId(),
+                    List.of(firstUser.getId()),
+                    secondUser.getFullName()
+            );
+        }
+
+        @Test
         @DisplayName("When event attendee uploads file should notify event owner and exclude uploader")
         void whenEventAttendeeUploadsFileShouldNotifyEventOwnerAndExcludeUploader() throws IOException {
             setupSuccessfulFileUploadMocks(secondUser);

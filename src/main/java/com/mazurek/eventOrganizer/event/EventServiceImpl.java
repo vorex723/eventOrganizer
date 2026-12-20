@@ -167,7 +167,7 @@ public class EventServiceImpl implements EventService {
         Instant now = clock.instant();
 
         requireEventNotAlreadyStarted(storedEvent, now);
-        if (!storedEvent.getOwner().equals(authenticationService.getCurrentUser()))
+        if (!storedEvent.isOwnedBy(authenticationService.getCurrentUser()))
             throw new NotEventOwnerException();
         requireEventNotCancelled(storedEvent);
 
@@ -217,7 +217,7 @@ public class EventServiceImpl implements EventService {
         requireEventNotCancelled(event);
         User attendee = authenticationService.getCurrentUser();
 
-        if (event.getOwner().equals(attendee))
+        if (event.isOwnedBy(attendee))
             throw new EventOwnerAlreadyAttendsEventException();
 
         if (event.isUserAttendeeOrOwner(attendee))
@@ -241,7 +241,7 @@ public class EventServiceImpl implements EventService {
         requireEventNotCancelled(event);
         User attendee = authenticationService.getCurrentUser();
 
-        if (event.getOwner().equals(attendee))
+        if (event.isOwnedBy(attendee))
             throw new EventOwnerMustAttendEventException();
 
         if (!event.isUserAttendeeOrOwner(attendee))
@@ -259,7 +259,7 @@ public class EventServiceImpl implements EventService {
         Instant now = clock.instant();
 
         requireEventNotAlreadyStarted(event, now);
-        if (!event.getOwner().equals(authenticationService.getCurrentUser()))
+        if (!event.isOwnedBy(authenticationService.getCurrentUser()))
             throw new NotEventOwnerException();
         requireEventNotCancelled(event);
 

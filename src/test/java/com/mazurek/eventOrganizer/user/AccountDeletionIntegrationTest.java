@@ -11,6 +11,9 @@ import com.mazurek.eventOrganizer.testData.builders.MessageTestBuilder;
 import com.mazurek.eventOrganizer.testData.builders.NotificationTestBuilder;
 import com.mazurek.eventOrganizer.testData.builders.ThreadReplyTestBuilder;
 import com.mazurek.eventOrganizer.testData.builders.ThreadTestBuilder;
+import com.mazurek.eventOrganizer.testData.builders.UserTestBuilder;
+import com.mazurek.eventOrganizer.testData.builders.dto.ThreadCreateDtoTestBuilder;
+import com.mazurek.eventOrganizer.testData.builders.dto.MultipartFileTestBuilder;
 import com.mazurek.eventOrganizer.DeletionService;
 import com.mazurek.eventOrganizer.auth.AuthenticationService;
 import com.mazurek.eventOrganizer.auth.dto.AuthenticationRequest;
@@ -69,6 +72,11 @@ import static com.mazurek.eventOrganizer.testData.TestConstants.ApiConstants.EVE
 import static com.mazurek.eventOrganizer.testData.TestConstants.ApiConstants.EVENT_FILE_BY_ID_URL;
 import static com.mazurek.eventOrganizer.testData.TestConstants.ApiConstants.EVENT_THREAD_BY_ID_URL;
 import static com.mazurek.eventOrganizer.testData.TestConstants.ApiConstants.EVENT_THREAD_REPLIES_URL;
+import static com.mazurek.eventOrganizer.testData.TestConstants.ApiConstants.EVENT_THREADS_URL;
+import static com.mazurek.eventOrganizer.testData.TestConstants.ApiConstants.EVENT_FILES_URL;
+import static com.mazurek.eventOrganizer.testData.TestConstants.FileConstants.USER_FILE_NAME;
+import static com.mazurek.eventOrganizer.testData.TestConstants.NotificationTemplateConstants.NEW_EVENT_FILE_TITLE;
+import static com.mazurek.eventOrganizer.testData.TestConstants.NotificationTemplateConstants.NEW_EVENT_THREAD_TITLE;
 import static com.mazurek.eventOrganizer.testData.TestConstants.AuthConstants.JWT_PREFIX;
 import static com.mazurek.eventOrganizer.testData.TestConstants.ConversationConstants.FIRST_GROUP_CONVERSATION_NAME;
 import static com.mazurek.eventOrganizer.testData.TestConstants.EventConstants.FIRST_EVENT_ADDRESS;
@@ -88,6 +96,7 @@ import static com.mazurek.eventOrganizer.testData.TestFailureHelper.requirePrese
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.hamcrest.Matchers.hasItem;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.multipart;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
@@ -172,6 +181,39 @@ class AccountDeletionIntegrationTest {
                 fixture.groupConversationId());
     }
 
+    @Test
+    @DisplayName("When deleting account should keep ownerless cancelled event open for threads and files with attendee notifications")
+    void whenDeletingAccountShouldKeepOwnerlessCancelledEventOpenForThreadsAndFiles() throws Exception {
+        DeletionFixture fixture = persistDeletionFixture();
+
+        mockMvc.perform(delete(CURRENT_USER_URL)
+                        .header(AUTHORIZATION_HEADER, firstUserJwt)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(new DeleteCurrentUserDtoTestBuilder().password(USER_PASSWORD).build())))
+                .andExpect(status().isNoContent());
+
+        Event cancelledUpcomingEvent = requirePresent(eventRepository.findById(fixture.upcomingEventId()), "Expected event record after deletion");
+        assertThat(cancelledUpcomingEvent.getOwner()).isNull();
+        assertThat(cancelledUpcomingEvent.getStatus()).isEqualTo(EventStatus.CANCELLED);
+
+        mockMvc.perform(post(EVENT_THREADS_URL, fixture.upcomingEventId())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(ThreadCreateDtoTestBuilder.firstThread().build()))
+                        .header(AUTHORIZATION_HEADER, secondUserJwt))
+                .andExpect(status().isCreated());
+
+        mockMvc.perform(multipart(EVENT_FILES_URL, fixture.upcomingEventId())
+                        .file(MultipartFileTestBuilder.jpgFile().buildMultipartFile())
+                        .param("userFilename", USER_FILE_NAME)
+                        .header(AUTHORIZATION_HEADER, secondUserJwt))
+                .andExpect(status().isCreated());
+
+        assertThat(notificationRepository.findByRecipientId(fixture.thirdUserId(),
+                        PageRequest.of(PaginationConstants.PAGE_ZERO, PaginationConstants.DEFAULT_PAGE_SIZE)).getContent())
+                .extracting(Notification::getTitle)
+                .contains(NEW_EVENT_THREAD_TITLE, NEW_EVENT_FILE_TITLE);
+    }
+
     private DeletionFixture persistDeletionFixture() {
         return new TransactionTemplate(transactionManager).execute(status -> {
             User managedFirstUser = requirePresent(userRepository.findById(firstUser.getId()), "Expected user record in persistDeletionFixture");
@@ -183,6 +225,10 @@ class AccountDeletionIntegrationTest {
 
             Event upcomingOwnedEvent = persistEvent(managedFirstUser, ONE_WEEK_FROM_NOW, "Upcoming owned event");
             upcomingOwnedEvent.addAttendee(managedSecondUser);
+            User thirdUser = userRepository.saveAndFlush(UserTestBuilder.thirdUser().id(null)
+                    .homeCity(managedFirstUser.getHomeCity())
+                    .roles(managedFirstUser.getRoles()).build());
+            upcomingOwnedEvent.addAttendee(thirdUser);
             eventRepository.saveAndFlush(upcomingOwnedEvent);
             Event attendedEvent = persistEvent(managedSecondUser, ONE_WEEK_FROM_NOW, "Attended event");
             attendedEvent.addAttendee(managedFirstUser);
@@ -221,6 +267,7 @@ class AccountDeletionIntegrationTest {
                     pastEvent.getId(),
                     upcomingOwnedEvent.getId(),
                     attendedEvent.getId(),
+                    thirdUser.getId(),
                     historicalFile.getId(),
                     historicalThread.getId(),
                     historicalReply.getId(),
@@ -452,6 +499,7 @@ class AccountDeletionIntegrationTest {
             UUID pastEventId,
             UUID upcomingEventId,
             UUID attendedEventId,
+            UUID thirdUserId,
             UUID fileId,
             UUID threadId,
             UUID replyId,

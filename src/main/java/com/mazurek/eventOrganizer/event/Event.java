@@ -124,8 +124,12 @@ public class Event {
         this.tags.remove(tag);
     }
 
+    public boolean isOwnedBy(User user) {
+        return owner != null && owner.equals(user);
+    }
+
     public boolean isUserAttendeeOrOwner(User user) {
-        return this.attendees.contains(user) || (this.owner != null && this.owner.equals(user));
+        return this.attendees.contains(user) || isOwnedBy(user);
     }
 
     public void addThread(Thread thread) {
