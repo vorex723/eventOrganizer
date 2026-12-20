@@ -11,6 +11,8 @@ import java.util.UUID;
 
 @Repository
 public interface FileRepository extends JpaRepository<File, UUID> {
+    Optional<File> findByIdAndEventId(UUID fileId, UUID eventId);
+
     long countByEventId(UUID eventId);
 
     @Query("""

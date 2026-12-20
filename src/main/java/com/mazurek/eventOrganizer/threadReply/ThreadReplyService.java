@@ -10,5 +10,6 @@ public interface ThreadReplyService {
 
     ThreadReplyDto createReplyInThread(ThreadReplyCreateDto threadReplyCreateDto, UUID eventId, UUID threadId);
     ThreadReplyDto updateThreadReplyInEventThread(ThreadReplyCreateDto threadReplyUpdateDto, UUID eventId, UUID threadId, UUID threadReplyId);
+    void deleteThreadReplyInEventThread(UUID eventId, UUID threadId, UUID threadReplyId);
     ThreadReplyPageDto getRepliesInEventThread(UUID eventId, UUID threadId, int pageNumber);
 }

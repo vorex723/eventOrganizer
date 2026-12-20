@@ -4,12 +4,12 @@ import com.mazurek.eventOrganizer.exception.ApiErrorCode;
 import com.mazurek.eventOrganizer.DeletionService;
 import com.mazurek.eventOrganizer.auth.AuthenticationService;
 import com.mazurek.eventOrganizer.auth.dto.AuthenticationRequest;
-import com.mazurek.eventOrganizer.event.EventService;
 import com.mazurek.eventOrganizer.exception.event.EventNotFoundException;
 import com.mazurek.eventOrganizer.exception.event.NotEventAttendeeException;
 import com.mazurek.eventOrganizer.exception.file.EmptyUploadedFileException;
 import com.mazurek.eventOrganizer.exception.file.FileNotFoundInEventException;
 import com.mazurek.eventOrganizer.exception.file.FileTypeNotAllowedException;
+import com.mazurek.eventOrganizer.exception.file.NotFileOwnerException;
 import com.mazurek.eventOrganizer.jwt.DeviceType;
 import com.mazurek.eventOrganizer.testData.AuthHelper;
 import com.mazurek.eventOrganizer.testData.TestDataInitializer;
@@ -49,8 +49,6 @@ public class FileControllerIntegrationTest {
     private final AuthenticationRequest secondUserAuthRequest =
             AuthenticationRequestTestBuilder.authenticationRequestForSecondUser().build();
 
-    @Autowired
-    private EventService eventService;
     @Autowired
     private FileRepository fileRepository;
     @Autowired
@@ -92,12 +90,6 @@ public class FileControllerIntegrationTest {
     private String generateJwt(AuthenticationRequest authRequest) {
         return AuthConstants.JWT_PREFIX +
                 authenticationService.authenticate(authRequest, DeviceType.WEB).getAccessToken();
-    }
-
-    private void addSecondUserAsEventAttendee() {
-        authHelper.setupSecurityContextForSecondUser();
-        eventService.addAttendeeToEvent(savedEventId);
-        SecurityContextHolder.clearContext();
     }
 
     private MockMultipartFile validJpgMultipartFile() {
@@ -669,6 +661,149 @@ public class FileControllerIntegrationTest {
             assertThat(persistenceQueries.fileState())
                     .as("File reads must preserve stored bytes, relationships and outbox")
                     .isEqualTo(beforeRead);
+        }
+    }
+
+    // ===========================================================================================
+    // DELETE /api/v1/events/{eventId}/files/{fileId}
+    // ===========================================================================================
+
+    @Nested
+    @DisplayName("Delete file tests: DELETE /api/v1/events/{eventId}/files/{fileId}")
+    class DeleteFileTests {
+
+        @Test
+        @DisplayName("When deleting file should return HTTP 401 Unauthorized if there is no Authorization header")
+        public void whenDeletingFileShouldReturnUnauthorizedIfThereIsNoAuthorizationHeader() throws Exception {
+            UUID savedFileId = testDataInitializer.setupFileInEvent(savedEventId);
+            var beforeWrite = persistenceQueries.fileState();
+
+            mockMvc.perform(delete(ApiConstants.EVENT_FILE_BY_ID_URL, savedEventId, savedFileId))
+                    .andExpect(status().isUnauthorized())
+                    .andExpect(jsonPath("$.code").value(ApiErrorCode.AUTHENTICATION_REQUIRED));
+
+            assertThat(persistenceQueries.fileState())
+                    .as("Rejected delete must preserve file bytes, relationships and outbox")
+                    .isEqualTo(beforeWrite);
+        }
+
+        @Test
+        @DisplayName("When deleting file should return HTTP 204 No Content when performing user is the file owner")
+        public void whenDeletingFileShouldReturnNoContentWhenPerformingUserIsTheFileOwner() throws Exception {
+            UUID savedFileId = testDataInitializer.setupFileInEvent(savedEventId);
+
+            mockMvc.perform(delete(ApiConstants.EVENT_FILE_BY_ID_URL, savedEventId, savedFileId)
+                            .header(ApiConstants.AUTHORIZATION_HEADER, firstUserJwt))
+                    .andExpect(status().isNoContent());
+
+            assertThat(fileRepository.findById(savedFileId)).isEmpty();
+            mockMvc.perform(get(ApiConstants.EVENT_FILE_BY_ID_URL, savedEventId, savedFileId)
+                            .header(ApiConstants.AUTHORIZATION_HEADER, firstUserJwt))
+                    .andExpect(status().isNotFound())
+                    .andExpect(jsonPath("$.code").value(ApiErrorCode.FILE_NOT_FOUND_IN_EVENT));
+        }
+
+        @Test
+        @DisplayName("When deleting file should return HTTP 204 No Content when performing user is the event owner")
+        public void whenDeletingFileShouldReturnNoContentWhenPerformingUserIsTheEventOwner() throws Exception {
+            testDataInitializer.addSecondUserToAttendees(savedEventId);
+            UUID savedFileId = testDataInitializer.setupFileInEventBySecondUser(savedEventId);
+
+            mockMvc.perform(delete(ApiConstants.EVENT_FILE_BY_ID_URL, savedEventId, savedFileId)
+                            .header(ApiConstants.AUTHORIZATION_HEADER, firstUserJwt))
+                    .andExpect(status().isNoContent());
+
+            assertThat(fileRepository.findById(savedFileId)).isEmpty();
+            mockMvc.perform(get(ApiConstants.EVENT_FILE_BY_ID_URL, savedEventId, savedFileId)
+                            .header(ApiConstants.AUTHORIZATION_HEADER, firstUserJwt))
+                    .andExpect(status().isNotFound())
+                    .andExpect(jsonPath("$.code").value(ApiErrorCode.FILE_NOT_FOUND_IN_EVENT));
+        }
+
+        @Test
+        @DisplayName("When deleting file should return HTTP 404 Not Found if event does not exist")
+        public void whenDeletingFileShouldReturnNotFoundIfEventDoesNotExist() throws Exception {
+            UUID savedFileId = testDataInitializer.setupFileInEvent(savedEventId);
+            var beforeWrite = persistenceQueries.fileState();
+
+            mockMvc.perform(delete(ApiConstants.EVENT_FILE_BY_ID_URL, EventConstants.NOT_EXISTING_EVENT_ID, savedFileId)
+                            .header(ApiConstants.AUTHORIZATION_HEADER, firstUserJwt))
+                    .andExpect(status().isNotFound())
+                    .andExpect(jsonPath("$.code").value(ApiErrorCode.EVENT_NOT_FOUND))
+                    .andExpect(jsonPath("$.message").value(EventNotFoundException.DEFAULT_MESSAGE));
+
+            assertThat(persistenceQueries.fileState())
+                    .as("Rejected delete must preserve file bytes, relationships and outbox")
+                    .isEqualTo(beforeWrite);
+        }
+
+        @Test
+        @DisplayName("When deleting file should return HTTP 404 Not Found if file does not exist in event")
+        public void whenDeletingFileShouldReturnNotFoundIfFileDoesNotExistInEvent() throws Exception {
+            var beforeWrite = persistenceQueries.fileState();
+
+            mockMvc.perform(delete(ApiConstants.EVENT_FILE_BY_ID_URL, savedEventId, FileConstants.NOT_EXISTING_FILE_ID)
+                            .header(ApiConstants.AUTHORIZATION_HEADER, firstUserJwt))
+                    .andExpect(status().isNotFound())
+                    .andExpect(jsonPath("$.code").value(ApiErrorCode.FILE_NOT_FOUND_IN_EVENT))
+                    .andExpect(jsonPath("$.message").value(FileNotFoundInEventException.DEFAULT_MESSAGE));
+
+            assertThat(persistenceQueries.fileState())
+                    .as("Rejected delete must preserve file bytes, relationships and outbox")
+                    .isEqualTo(beforeWrite);
+        }
+
+        @Test
+        @DisplayName("When deleting file should return HTTP 404 Not Found if file belongs to a different event")
+        public void whenDeletingFileShouldReturnNotFoundIfFileBelongsToDifferentEvent() throws Exception {
+            UUID secondEventId = testDataInitializer.setupEventByFirstUser();
+            UUID savedFileId = testDataInitializer.setupFileInEvent(secondEventId);
+            var beforeWrite = persistenceQueries.fileState();
+
+            mockMvc.perform(delete(ApiConstants.EVENT_FILE_BY_ID_URL, savedEventId, savedFileId)
+                            .header(ApiConstants.AUTHORIZATION_HEADER, firstUserJwt))
+                    .andExpect(status().isNotFound())
+                    .andExpect(jsonPath("$.code").value(ApiErrorCode.FILE_NOT_FOUND_IN_EVENT))
+                    .andExpect(jsonPath("$.message").value(FileNotFoundInEventException.DEFAULT_MESSAGE));
+
+            assertThat(persistenceQueries.fileState())
+                    .as("Rejected delete must preserve file bytes, relationships and outbox")
+                    .isEqualTo(beforeWrite);
+        }
+
+        @Test
+        @DisplayName("When deleting file should return HTTP 403 Forbidden if performing user is not attending event")
+        public void whenDeletingFileShouldReturnForbiddenIfPerformingUserIsNotAttendingEvent() throws Exception {
+            UUID savedFileId = testDataInitializer.setupFileInEvent(savedEventId);
+            var beforeWrite = persistenceQueries.fileState();
+
+            mockMvc.perform(delete(ApiConstants.EVENT_FILE_BY_ID_URL, savedEventId, savedFileId)
+                            .header(ApiConstants.AUTHORIZATION_HEADER, secondUserJwt))
+                    .andExpect(status().isForbidden())
+                    .andExpect(jsonPath("$.code").value(ApiErrorCode.NOT_EVENT_ATTENDEE))
+                    .andExpect(jsonPath("$.message").value(NotEventAttendeeException.DEFAULT_MESSAGE));
+
+            assertThat(persistenceQueries.fileState())
+                    .as("Rejected delete must preserve file bytes, relationships and outbox")
+                    .isEqualTo(beforeWrite);
+        }
+
+        @Test
+        @DisplayName("When deleting file should return HTTP 403 Forbidden if performing user is neither file nor event owner")
+        public void whenDeletingFileShouldReturnForbiddenIfPerformingUserIsNeitherFileNorEventOwner() throws Exception {
+            UUID savedFileId = testDataInitializer.setupFileInEvent(savedEventId);
+            testDataInitializer.addSecondUserToAttendees(savedEventId);
+            var beforeWrite = persistenceQueries.fileState();
+
+            mockMvc.perform(delete(ApiConstants.EVENT_FILE_BY_ID_URL, savedEventId, savedFileId)
+                            .header(ApiConstants.AUTHORIZATION_HEADER, secondUserJwt))
+                    .andExpect(status().isForbidden())
+                    .andExpect(jsonPath("$.code").value(ApiErrorCode.NOT_FILE_OWNER))
+                    .andExpect(jsonPath("$.message").value(NotFileOwnerException.DEFAULT_MESSAGE));
+
+            assertThat(persistenceQueries.fileState())
+                    .as("Rejected delete must preserve file bytes, relationships and outbox")
+                    .isEqualTo(beforeWrite);
         }
     }
 }

@@ -13,6 +13,7 @@ import com.mazurek.eventOrganizer.exception.file.EmptyUploadedFileException;
 import com.mazurek.eventOrganizer.exception.file.EventFileQuotaExceededException;
 import com.mazurek.eventOrganizer.exception.file.FileNotFoundInEventException;
 import com.mazurek.eventOrganizer.exception.file.FileTypeNotAllowedException;
+import com.mazurek.eventOrganizer.exception.file.NotFileOwnerException;
 import com.mazurek.eventOrganizer.notification.service.NotificationCommandService;
 import com.mazurek.eventOrganizer.testData.TestFileContentFactory;
 import com.mazurek.eventOrganizer.testData.builders.CityTestBuilder;
@@ -933,6 +934,185 @@ public class FileServiceUnitTest {
             event.getFiles().addAll(testFiles);
 
             return testFiles.stream().map(FileServiceUnitTest.this::overviewProjection).toList();
+        }
+    }
+
+    @Nested
+    @DisplayName("Delete file tests:")
+    class DeleteFileTests {
+
+        private File fileToDelete;
+
+        @BeforeEach
+        void setUp() {
+            fileToDelete = FileTestBuilder.pdfFile().event(event).owner(secondUser).build();
+        }
+
+        private void setupSuccessfulDeleteMocks(User currentUser) {
+            when(eventRepository.existsById(EventConstants.FIRST_EVENT_ID)).thenReturn(true);
+            when(authenticationService.getCurrentUser()).thenReturn(currentUser);
+            when(eventRepository.isUserAttendeeOrOwner(currentUser.getId(), EventConstants.FIRST_EVENT_ID)).thenReturn(true);
+            when(fileRepository.findByIdAndEventId(FileConstants.PDF_FILE_ID, EventConstants.FIRST_EVENT_ID))
+                    .thenReturn(Optional.of(fileToDelete));
+        }
+
+        @Test
+        @DisplayName("When deleting file should delete it when performing user is the file owner")
+        public void whenDeletingFileShouldDeleteItWhenPerformingUserIsTheFileOwner() {
+            setupSuccessfulDeleteMocks(secondUser);
+
+            fileService.deleteFileById(FileConstants.PDF_FILE_ID, EventConstants.FIRST_EVENT_ID);
+
+            verify(fileRepository, times(1)).delete(fileToDelete);
+            verify(fileRepository, never()).save(any(File.class));
+            verify(eventRepository, never()).save(any(Event.class));
+            verifyNoInteractions(notificationCommandService);
+        }
+
+        @Test
+        @DisplayName("When deleting file should delete it when performing user is the event owner but not the file owner")
+        public void whenDeletingFileShouldDeleteItWhenPerformingUserIsTheEventOwnerButNotTheFileOwner() {
+            setupSuccessfulDeleteMocks(firstUser);
+
+            fileService.deleteFileById(FileConstants.PDF_FILE_ID, EventConstants.FIRST_EVENT_ID);
+
+            verify(fileRepository, times(1)).delete(fileToDelete);
+            verifyNoInteractions(notificationCommandService);
+        }
+
+        @Test
+        @DisplayName("When deleting file should delete orphaned file when performing user is the event owner")
+        public void whenDeletingFileShouldDeleteOrphanedFileWhenPerformingUserIsTheEventOwner() {
+            fileToDelete.setOwner(null);
+            setupSuccessfulDeleteMocks(firstUser);
+
+            fileService.deleteFileById(FileConstants.PDF_FILE_ID, EventConstants.FIRST_EVENT_ID);
+
+            verify(fileRepository, times(1)).delete(fileToDelete);
+            verifyNoInteractions(notificationCommandService);
+        }
+
+        @Test
+        @DisplayName("When deleting file should delete it when performing user is the file owner and event owner is null")
+        public void whenDeletingFileShouldDeleteItWhenPerformingUserIsFileOwnerAndEventOwnerIsNull() {
+            Event ownerlessEvent = EventTestBuilder.firstEvent().owner(null).city(cityWarsaw).build();
+            File orphanedEventFile = FileTestBuilder.pdfFile().event(ownerlessEvent).owner(secondUser).build();
+
+            when(eventRepository.existsById(EventConstants.FIRST_EVENT_ID)).thenReturn(true);
+            when(authenticationService.getCurrentUser()).thenReturn(secondUser);
+            when(eventRepository.isUserAttendeeOrOwner(secondUser.getId(), EventConstants.FIRST_EVENT_ID)).thenReturn(true);
+            when(fileRepository.findByIdAndEventId(FileConstants.PDF_FILE_ID, EventConstants.FIRST_EVENT_ID))
+                    .thenReturn(Optional.of(orphanedEventFile));
+
+            fileService.deleteFileById(FileConstants.PDF_FILE_ID, EventConstants.FIRST_EVENT_ID);
+
+            verify(fileRepository, times(1)).delete(orphanedEventFile);
+            verifyNoInteractions(notificationCommandService);
+        }
+
+        @Test
+        @DisplayName("When deleting file should throw NotFileOwnerException when both file and event owners are null")
+        public void whenDeletingFileShouldThrowNotFileOwnerExceptionWhenBothFileAndEventOwnersAreNull() {
+            Event ownerlessEvent = EventTestBuilder.firstEvent().owner(null).city(cityWarsaw).build();
+            File orphanedFile = FileTestBuilder.pdfFile().event(ownerlessEvent).owner(null).build();
+
+            when(eventRepository.existsById(EventConstants.FIRST_EVENT_ID)).thenReturn(true);
+            when(authenticationService.getCurrentUser()).thenReturn(secondUser);
+            when(eventRepository.isUserAttendeeOrOwner(secondUser.getId(), EventConstants.FIRST_EVENT_ID)).thenReturn(true);
+            when(fileRepository.findByIdAndEventId(FileConstants.PDF_FILE_ID, EventConstants.FIRST_EVENT_ID))
+                    .thenReturn(Optional.of(orphanedFile));
+
+            assertThatThrownBy(() -> fileService.deleteFileById(FileConstants.PDF_FILE_ID, EventConstants.FIRST_EVENT_ID))
+                    .isInstanceOf(NotFileOwnerException.class);
+
+            verify(fileRepository, never()).delete(any(File.class));
+            verifyNoInteractions(notificationCommandService);
+        }
+
+        @Test
+        @DisplayName("When deleting file should throw EventNotFoundException if there is no event with given id")
+        public void whenDeletingFileShouldThrowEventNotFoundExceptionIfThereIsNoEventWithGivenId() {
+            when(eventRepository.existsById(EventConstants.FIRST_EVENT_ID)).thenReturn(false);
+
+            assertThatThrownBy(() -> fileService.deleteFileById(FileConstants.PDF_FILE_ID, EventConstants.FIRST_EVENT_ID))
+                    .isInstanceOf(EventNotFoundException.class);
+
+            verify(fileRepository, never()).delete(any(File.class));
+            verifyNoInteractions(notificationCommandService);
+        }
+
+        @Test
+        @DisplayName("When deleting file should throw NotEventAttendeeException if performing user does not attend event")
+        public void whenDeletingFileShouldThrowNotEventAttendeeExceptionIfPerformingUserDoesNotAttendEvent() {
+            when(eventRepository.existsById(EventConstants.FIRST_EVENT_ID)).thenReturn(true);
+            when(authenticationService.getCurrentUser()).thenReturn(secondUser);
+            when(eventRepository.isUserAttendeeOrOwner(secondUser.getId(), EventConstants.FIRST_EVENT_ID)).thenReturn(false);
+
+            assertThatThrownBy(() -> fileService.deleteFileById(FileConstants.PDF_FILE_ID, EventConstants.FIRST_EVENT_ID))
+                    .isInstanceOf(NotEventAttendeeException.class);
+
+            verify(fileRepository, never()).delete(any(File.class));
+            verifyNoInteractions(notificationCommandService);
+        }
+
+        @Test
+        @DisplayName("When deleting file should throw FileNotFoundInEventException if there is no file with given id in event")
+        public void whenDeletingFileShouldThrowFileNotFoundInEventExceptionIfThereIsNoFileWithGivenIdInEvent() {
+            when(eventRepository.existsById(EventConstants.FIRST_EVENT_ID)).thenReturn(true);
+            when(authenticationService.getCurrentUser()).thenReturn(firstUser);
+            when(eventRepository.isUserAttendeeOrOwner(firstUser.getId(), EventConstants.FIRST_EVENT_ID)).thenReturn(true);
+            when(fileRepository.findByIdAndEventId(FileConstants.PDF_FILE_ID, EventConstants.FIRST_EVENT_ID))
+                    .thenReturn(Optional.empty());
+
+            assertThatThrownBy(() -> fileService.deleteFileById(FileConstants.PDF_FILE_ID, EventConstants.FIRST_EVENT_ID))
+                    .isInstanceOf(FileNotFoundInEventException.class);
+
+            verify(fileRepository, never()).delete(any(File.class));
+            verifyNoInteractions(notificationCommandService);
+        }
+
+        @Test
+        @DisplayName("When deleting file should throw NotFileOwnerException if performing user is neither file nor event owner")
+        public void whenDeletingFileShouldThrowNotFileOwnerExceptionIfPerformingUserIsNeitherFileNorEventOwner() {
+            fileToDelete.setOwner(firstUser);
+            setupSuccessfulDeleteMocks(secondUser);
+
+            assertThatThrownBy(() -> fileService.deleteFileById(FileConstants.PDF_FILE_ID, EventConstants.FIRST_EVENT_ID))
+                    .isInstanceOf(NotFileOwnerException.class);
+
+            verify(fileRepository, never()).delete(any(File.class));
+            verifyNoInteractions(notificationCommandService);
+        }
+
+        @Test
+        @DisplayName("When deleting file should throw NotFileOwnerException for orphaned file when performing user is a non-owner attendee")
+        public void whenDeletingFileShouldThrowNotFileOwnerExceptionForOrphanedFileWhenPerformingUserIsNonOwnerAttendee() {
+            fileToDelete.setOwner(null);
+            setupSuccessfulDeleteMocks(secondUser);
+
+            assertThatThrownBy(() -> fileService.deleteFileById(FileConstants.PDF_FILE_ID, EventConstants.FIRST_EVENT_ID))
+                    .isInstanceOf(NotFileOwnerException.class);
+
+            verify(fileRepository, never()).delete(any(File.class));
+            verifyNoInteractions(notificationCommandService);
+        }
+
+        @Test
+        @DisplayName("When deleting file should delete it even if the event has already happened")
+        public void whenDeletingFileShouldDeleteItEvenIfTheEventHasAlreadyHappened() {
+            Event pastEvent = EventTestBuilder.pastEvent().owner(firstUser).city(cityWarsaw).build();
+            File pastFile = FileTestBuilder.pdfFile().event(pastEvent).owner(secondUser).build();
+
+            when(eventRepository.existsById(EventConstants.PAST_EVENT_ID)).thenReturn(true);
+            when(authenticationService.getCurrentUser()).thenReturn(secondUser);
+            when(eventRepository.isUserAttendeeOrOwner(secondUser.getId(), EventConstants.PAST_EVENT_ID)).thenReturn(true);
+            when(fileRepository.findByIdAndEventId(FileConstants.PDF_FILE_ID, EventConstants.PAST_EVENT_ID))
+                    .thenReturn(Optional.of(pastFile));
+
+            fileService.deleteFileById(FileConstants.PDF_FILE_ID, EventConstants.PAST_EVENT_ID);
+
+            verify(fileRepository, times(1)).delete(pastFile);
+            verifyNoInteractions(notificationCommandService);
         }
     }
 

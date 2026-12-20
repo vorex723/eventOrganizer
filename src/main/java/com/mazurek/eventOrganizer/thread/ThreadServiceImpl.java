@@ -99,6 +99,25 @@ public class ThreadServiceImpl implements ThreadService{
         return new ThreadDto(updatedThread);
     }
 
+    @Transactional
+    public void deleteThreadInEvent(UUID eventId, UUID threadId) {
+        if (!eventRepository.existsById(eventId))
+            throw new EventNotFoundException();
+
+        User currentUser = authenticationService.getCurrentUser();
+
+        if (!eventRepository.isUserAttendeeOrOwner(currentUser.getId(), eventId))
+            throw new NotEventAttendeeException();
+
+        Thread threadToDelete = threadRepository.findByIdAndEventId(threadId, eventId)
+                .orElseThrow(ThreadNotFoundInEventException::new);
+
+        if (!threadToDelete.isUserOwner(currentUser) && !currentUser.equals(threadToDelete.getEvent().getOwner()))
+            throw new NotThreadOwnerException();
+
+        threadRepository.delete(threadToDelete);
+    }
+
     @Transactional(readOnly = true)
     public ThreadOverviewPageDto getThreadsByEventId(UUID eventId, int pageNumber, ThreadSortField sortByField, SortDirection direction) {
         PaginationUtils.requireValidPageNumber(pageNumber);

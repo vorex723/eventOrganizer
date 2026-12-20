@@ -12,6 +12,7 @@ import com.mazurek.eventOrganizer.exception.file.EmptyUploadedFileException;
 import com.mazurek.eventOrganizer.exception.file.FileNotFoundInEventException;
 import com.mazurek.eventOrganizer.exception.file.FileTypeNotAllowedException;
 import com.mazurek.eventOrganizer.exception.file.EventFileQuotaExceededException;
+import com.mazurek.eventOrganizer.exception.file.NotFileOwnerException;
 import com.mazurek.eventOrganizer.notification.service.NotificationCommandService;
 import com.mazurek.eventOrganizer.user.User;
 import com.mazurek.eventOrganizer.utils.FileUtils;
@@ -68,6 +69,26 @@ public class FileService {
         FileContentProjection file = fileRepository.findContentByIdAndEventId(fileId, eventId)
                 .orElseThrow(FileNotFoundInEventException::new);
         return new FileContentDto(file.getContentType(), file.getContent());
+    }
+
+    @Transactional
+    public void deleteFileById(UUID fileId, UUID eventId) {
+        if (!eventRepository.existsById(eventId))
+            throw new EventNotFoundException();
+
+        User currentUser = authenticationService.getCurrentUser();
+
+        if (!eventRepository.isUserAttendeeOrOwner(currentUser.getId(), eventId))
+            throw new NotEventAttendeeException();
+
+        File fileToDelete = fileRepository.findByIdAndEventId(fileId, eventId)
+                .orElseThrow(FileNotFoundInEventException::new);
+
+        if (!(fileToDelete.getOwner() != null && currentUser.equals(fileToDelete.getOwner()))
+                && !(fileToDelete.getEvent().getOwner() != null && currentUser.equals(fileToDelete.getEvent().getOwner())))
+            throw new NotFileOwnerException();
+
+        fileRepository.delete(fileToDelete);
     }
 
     @Transactional(readOnly = true)

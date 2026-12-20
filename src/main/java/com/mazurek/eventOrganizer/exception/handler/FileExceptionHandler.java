@@ -6,6 +6,7 @@ import com.mazurek.eventOrganizer.exception.file.EmptyUploadedFileException;
 import com.mazurek.eventOrganizer.exception.file.FileNotFoundInEventException;
 import com.mazurek.eventOrganizer.exception.file.FileTypeNotAllowedException;
 import com.mazurek.eventOrganizer.exception.file.EventFileQuotaExceededException;
+import com.mazurek.eventOrganizer.exception.file.NotFileOwnerException;
 import org.springframework.core.Ordered;
 import org.springframework.core.annotation.Order;
 import org.springframework.http.HttpStatus;
@@ -40,6 +41,11 @@ public class FileExceptionHandler extends BaseDomainExceptionHandler {
     @ExceptionHandler(EventFileQuotaExceededException.class)
     public ResponseEntity<ErrorMessageDto> handleEventFileQuotaExceededException(EventFileQuotaExceededException exception) {
         return buildErrorResponse(HttpStatus.CONFLICT, ApiErrorCode.EVENT_FILE_QUOTA_EXCEEDED, exception);
+    }
+
+    @ExceptionHandler(NotFileOwnerException.class)
+    public ResponseEntity<ErrorMessageDto> handleNotFileOwnerException(NotFileOwnerException exception) {
+        return buildErrorResponse(HttpStatus.FORBIDDEN, ApiErrorCode.NOT_FILE_OWNER, exception);
     }
 
     @ExceptionHandler(FileNotFoundInEventException.class)

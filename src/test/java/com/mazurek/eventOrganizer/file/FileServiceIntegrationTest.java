@@ -1,18 +1,24 @@
 package com.mazurek.eventOrganizer.file;
 
 import com.mazurek.eventOrganizer.DeletionService;
+import com.mazurek.eventOrganizer.city.City;
+import com.mazurek.eventOrganizer.city.CityRepository;
 import com.mazurek.eventOrganizer.testData.TestFileContentFactory;
+import com.mazurek.eventOrganizer.event.EventRepository;
 import com.mazurek.eventOrganizer.exception.common.InvalidPageNumberException;
 import com.mazurek.eventOrganizer.exception.event.EventNotFoundException;
 import com.mazurek.eventOrganizer.exception.event.NotEventAttendeeException;
 import com.mazurek.eventOrganizer.exception.file.EmptyUploadedFileException;
 import com.mazurek.eventOrganizer.exception.file.FileNotFoundInEventException;
 import com.mazurek.eventOrganizer.exception.file.FileTypeNotAllowedException;
+import com.mazurek.eventOrganizer.exception.file.NotFileOwnerException;
 import com.mazurek.eventOrganizer.exception.user.UserNotFoundException;
 import com.mazurek.eventOrganizer.testData.AuthHelper;
 import com.mazurek.eventOrganizer.testData.TestDataInitializer;
 import com.mazurek.eventOrganizer.testData.TestPersistenceQueries;
 import com.mazurek.eventOrganizer.testData.builders.dto.FileUploadDtoTestBuilder;
+import com.mazurek.eventOrganizer.testData.builders.CityTestBuilder;
+import com.mazurek.eventOrganizer.testData.builders.EventTestBuilder;
 import com.mazurek.eventOrganizer.testData.builders.dto.MultipartFileTestBuilder;
 import com.mazurek.eventOrganizer.user.User;
 import com.mazurek.eventOrganizer.user.UserRepository;
@@ -47,6 +53,10 @@ public class FileServiceIntegrationTest {
     private FileService fileService;
     @Autowired
     private FileRepository fileRepository;
+    @Autowired
+    private EventRepository eventRepository;
+    @Autowired
+    private CityRepository cityRepository;
     @Autowired
     private UserRepository userRepository;
     @Autowired
@@ -663,6 +673,157 @@ public class FileServiceIntegrationTest {
                         }
                     })
                     .collect(Collectors.toUnmodifiableSet());
+        }
+    }
+
+    @Nested
+    @DisplayName("Delete file tests:")
+    class DeleteFileTests {
+
+        @Test
+        @DisplayName("When deleting file should delete it when performing user is the file owner")
+        public void whenDeletingFileShouldDeleteItWhenPerformingUserIsTheFileOwner() throws IOException {
+            UUID savedFileId = testDataInitializer.setupFileInEvent(savedEventId);
+
+            authHelper.setupSecurityContextForFirstUser();
+            fileService.deleteFileById(savedFileId, savedEventId);
+
+            assertThat(fileRepository.findById(savedFileId)).isEmpty();
+            assertThatThrownBy(() -> fileService.getFileOverviewById(savedFileId, savedEventId))
+                    .isInstanceOf(FileNotFoundInEventException.class);
+        }
+
+        @Test
+        @DisplayName("When deleting file should delete it when performing user is the event owner but not the file owner")
+        public void whenDeletingFileShouldDeleteItWhenPerformingUserIsTheEventOwnerButNotTheFileOwner() throws IOException {
+            testDataInitializer.addSecondUserToAttendees(savedEventId);
+            UUID savedFileId = testDataInitializer.setupFileInEventBySecondUser(savedEventId);
+
+            authHelper.setupSecurityContextForFirstUser();
+            fileService.deleteFileById(savedFileId, savedEventId);
+
+            assertThat(fileRepository.findById(savedFileId)).isEmpty();
+        }
+
+        @Test
+        @DisplayName("When deleting file should free event file quota")
+        public void whenDeletingFileShouldFreeEventFileQuota() throws IOException {
+            UUID savedFileId = testDataInitializer.setupFileInEvent(savedEventId);
+            long countBefore = fileRepository.countByEventId(savedEventId);
+            long bytesBefore = fileRepository.totalContentBytesByEventId(savedEventId);
+
+            authHelper.setupSecurityContextForFirstUser();
+            fileService.deleteFileById(savedFileId, savedEventId);
+
+            assertThat(fileRepository.countByEventId(savedEventId)).isEqualTo(countBefore - 1);
+            assertThat(fileRepository.totalContentBytesByEventId(savedEventId)).isLessThan(bytesBefore);
+        }
+
+        @Test
+        @DisplayName("When deleting file should preserve notifications and deliveries")
+        public void whenDeletingFileShouldPreserveNotificationsAndDeliveries() throws IOException {
+            UUID savedFileId = testDataInitializer.setupFileInEvent(savedEventId);
+            var beforeOperation = persistenceQueries.fileState();
+
+            authHelper.setupSecurityContextForFirstUser();
+            fileService.deleteFileById(savedFileId, savedEventId);
+
+            var afterOperation = persistenceQueries.fileState();
+            assertThat(afterOperation.get("notifications")).isEqualTo(beforeOperation.get("notifications"));
+            assertThat(afterOperation.get("deliveries")).isEqualTo(beforeOperation.get("deliveries"));
+            assertThat(afterOperation.get("files")).isEmpty();
+        }
+
+        @Test
+        @DisplayName("When deleting file should throw EventNotFoundException if there is no event with given id")
+        public void whenDeletingFileShouldThrowEventNotFoundExceptionIfThereIsNoEventWithGivenId() throws IOException {
+            UUID savedFileId = testDataInitializer.setupFileInEvent(savedEventId);
+            authHelper.setupSecurityContextForFirstUser();
+
+            var beforeOperation = persistenceQueries.fileState();
+
+            assertThatThrownBy(() -> fileService.deleteFileById(savedFileId, EventConstants.NOT_EXISTING_EVENT_ID))
+                    .isInstanceOf(EventNotFoundException.class);
+            assertThat(persistenceQueries.fileState())
+                    .as("Rejected operation must preserve file bytes, relationships and outbox")
+                    .isEqualTo(beforeOperation);
+        }
+
+        @Test
+        @DisplayName("When deleting file should throw NotEventAttendeeException if performing user does not attend event")
+        public void whenDeletingFileShouldThrowNotEventAttendeeExceptionIfPerformingUserDoesNotAttendEvent() throws IOException {
+            UUID savedFileId = testDataInitializer.setupFileInEvent(savedEventId);
+            authHelper.setupSecurityContextForSecondUser();
+
+            var beforeOperation = persistenceQueries.fileState();
+
+            assertThatThrownBy(() -> fileService.deleteFileById(savedFileId, savedEventId))
+                    .isInstanceOf(NotEventAttendeeException.class);
+            assertThat(persistenceQueries.fileState())
+                    .as("Rejected operation must preserve file bytes, relationships and outbox")
+                    .isEqualTo(beforeOperation);
+        }
+
+        @Test
+        @DisplayName("When deleting file should throw FileNotFoundInEventException if there is no file with given id in event")
+        public void whenDeletingFileShouldThrowFileNotFoundInEventExceptionIfThereIsNoFileWithGivenIdInEvent() {
+            authHelper.setupSecurityContextForFirstUser();
+
+            var beforeOperation = persistenceQueries.fileState();
+
+            assertThatThrownBy(() -> fileService.deleteFileById(FileConstants.NOT_EXISTING_FILE_ID, savedEventId))
+                    .isInstanceOf(FileNotFoundInEventException.class);
+            assertThat(persistenceQueries.fileState())
+                    .as("Rejected operation must preserve file bytes, relationships and outbox")
+                    .isEqualTo(beforeOperation);
+        }
+
+        @Test
+        @DisplayName("When deleting file should throw FileNotFoundInEventException if file belongs to a different event")
+        public void whenDeletingFileShouldThrowFileNotFoundInEventExceptionIfFileBelongsToDifferentEvent() throws IOException {
+            UUID secondEventId = testDataInitializer.setupEventByFirstUser();
+            UUID savedFileId = testDataInitializer.setupFileInEvent(secondEventId);
+            authHelper.setupSecurityContextForFirstUser();
+
+            var beforeOperation = persistenceQueries.fileState();
+
+            assertThatThrownBy(() -> fileService.deleteFileById(savedFileId, savedEventId))
+                    .isInstanceOf(FileNotFoundInEventException.class);
+            assertThat(persistenceQueries.fileState())
+                    .as("Rejected operation must preserve file bytes, relationships and outbox")
+                    .isEqualTo(beforeOperation);
+        }
+
+        @Test
+        @DisplayName("When deleting file should throw NotFileOwnerException if performing user is neither file nor event owner")
+        public void whenDeletingFileShouldThrowNotFileOwnerExceptionIfPerformingUserIsNeitherFileNorEventOwner() throws IOException {
+            UUID savedFileId = testDataInitializer.setupFileInEvent(savedEventId);
+            testDataInitializer.addSecondUserToAttendees(savedEventId);
+            authHelper.setupSecurityContextForSecondUser();
+
+            var beforeOperation = persistenceQueries.fileState();
+
+            assertThatThrownBy(() -> fileService.deleteFileById(savedFileId, savedEventId))
+                    .isInstanceOf(NotFileOwnerException.class);
+            assertThat(persistenceQueries.fileState())
+                    .as("Rejected operation must preserve file bytes, relationships and outbox")
+                    .isEqualTo(beforeOperation);
+        }
+
+        @Test
+        @DisplayName("When deleting file should delete it even if the event has already happened")
+        public void whenDeletingFileShouldDeleteItEvenIfTheEventHasAlreadyHappened() throws IOException {
+            User firstUser = userRepository.findByEmail(UserConstants.FIRST_USER_EMAIL).orElseThrow(UserNotFoundException::new);
+            City city = cityRepository.findByExternalId(CitiesConstants.WARSAW_EXTERNAL_ID)
+                    .orElseGet(() -> cityRepository.saveAndFlush(CityTestBuilder.warsaw().id(null).build()));
+            UUID pastEventId = eventRepository.saveAndFlush(
+                    EventTestBuilder.pastEvent().id(null).city(city).owner(firstUser).build()).getId();
+            UUID savedFileId = testDataInitializer.setupFileInEvent(pastEventId);
+
+            authHelper.setupSecurityContextForFirstUser();
+            fileService.deleteFileById(savedFileId, pastEventId);
+
+            assertThat(fileRepository.findById(savedFileId)).isEmpty();
         }
     }
 }

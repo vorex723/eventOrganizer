@@ -54,9 +54,13 @@ import java.util.UUID;
 import static com.mazurek.eventOrganizer.testData.TestFailureHelper.requirePresent;
 import static com.mazurek.eventOrganizer.testData.TestConstants.ApiConstants.*;
 import static com.mazurek.eventOrganizer.testData.TestConstants.AuthConstants.JWT_PREFIX;
+import static com.mazurek.eventOrganizer.testData.TestConstants.FileConstants.NOT_EXISTING_FILE_ID;
 import static com.mazurek.eventOrganizer.testData.TestConstants.FileConstants.USER_FILE_NAME;
+import static com.mazurek.eventOrganizer.testData.TestConstants.ThreadConstants.NOT_EXISTING_THREAD_ID;
+import static com.mazurek.eventOrganizer.testData.TestConstants.ThreadReplyConstants.NOT_EXISTING_REPLY_ID;
 import static com.mazurek.eventOrganizer.testData.TestConstants.UserConstants.*;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.multipart;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
@@ -383,6 +387,62 @@ class FrontendApiContractIntegrationTest {
                 .andExpect(jsonPath("$.originalFilename").value(file.getOriginalFilename()))
                 .andExpect(jsonPath("$.fileContentType").value(file.getContentType()))
                 .andExpect(jsonPath("$.owner.id").value(firstUser.getId().toString()));
+    }
+
+    @Test
+    void whenDeletingFileThreadAndReplyShouldReturnNoContentAndSharedErrorEnvelope() throws Exception {
+        UUID eventId = testDataInitializer.setupFirstEvent();
+
+        MockMultipartFile file = MultipartFileTestBuilder.jpgFile().buildMultipartFile();
+        MvcResult uploadResult = mockMvc.perform(multipart(EVENT_FILES_URL, eventId)
+                        .file(file)
+                        .param("userFilename", USER_FILE_NAME)
+                        .header(AUTHORIZATION_HEADER, firstUserJwt))
+                .andExpect(status().isCreated())
+                .andReturn();
+        UUID fileId = UUID.fromString(objectMapper.readTree(uploadResult.getResponse().getContentAsString()).get("id").asText());
+        mockMvc.perform(delete(EVENT_FILE_BY_ID_URL, eventId, fileId)
+                        .header(AUTHORIZATION_HEADER, firstUserJwt))
+                .andExpect(status().isNoContent())
+                .andExpect(content().string(""));
+
+        UUID threadId = testDataInitializer.setupThreadInEventByFirstUser(eventId);
+        UUID replyId = testDataInitializer.setupThreadReplyInThreadByFirstUser(eventId, threadId);
+        mockMvc.perform(delete(EVENT_THREAD_REPLY_BY_ID_URL, eventId, threadId, replyId)
+                        .header(AUTHORIZATION_HEADER, firstUserJwt))
+                .andExpect(status().isNoContent())
+                .andExpect(content().string(""));
+
+        expectErrorEnvelope(
+                mockMvc.perform(delete(EVENT_THREAD_REPLY_BY_ID_URL, eventId, threadId, NOT_EXISTING_REPLY_ID)
+                        .header(AUTHORIZATION_HEADER, firstUserJwt)),
+                HttpStatus.NOT_FOUND,
+                ApiErrorCode.REPLY_NOT_FOUND_IN_THREAD
+        );
+
+        mockMvc.perform(delete(EVENT_THREAD_BY_ID_URL, eventId, threadId)
+                        .header(AUTHORIZATION_HEADER, firstUserJwt))
+                .andExpect(status().isNoContent())
+                .andExpect(content().string(""));
+
+        expectErrorEnvelope(
+                mockMvc.perform(delete(EVENT_FILE_BY_ID_URL, eventId, NOT_EXISTING_FILE_ID)
+                        .header(AUTHORIZATION_HEADER, firstUserJwt)),
+                HttpStatus.NOT_FOUND,
+                ApiErrorCode.FILE_NOT_FOUND_IN_EVENT
+        );
+        expectErrorEnvelope(
+                mockMvc.perform(delete(EVENT_THREAD_BY_ID_URL, eventId, NOT_EXISTING_THREAD_ID)
+                        .header(AUTHORIZATION_HEADER, firstUserJwt)),
+                HttpStatus.NOT_FOUND,
+                ApiErrorCode.THREAD_NOT_FOUND_IN_EVENT
+        );
+        expectErrorEnvelope(
+                mockMvc.perform(delete(EVENT_FILE_BY_ID_URL, eventId, NOT_EXISTING_FILE_ID)
+                        .header(AUTHORIZATION_HEADER, secondUserJwt)),
+                HttpStatus.FORBIDDEN,
+                ApiErrorCode.NOT_EVENT_ATTENDEE
+        );
     }
 
     @Test

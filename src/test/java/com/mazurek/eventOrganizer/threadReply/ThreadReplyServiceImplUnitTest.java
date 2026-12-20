@@ -805,4 +805,255 @@ public class ThreadReplyServiceImplUnitTest {
         }
 
     }
+
+    @Nested
+    @DisplayName("Delete thread reply tests:")
+    class DeleteThreadReplyTests {
+
+        private ThreadReply threadReply;
+
+        @BeforeEach
+        void setUp() {
+            threadReply = ThreadReplyTestBuilder.firstReply().thread(thread).replier(secondUser).build();
+        }
+
+        private void setupSuccessfulDeleteMocks(User currentUser) {
+            when(eventRepository.existsById(EventConstants.FIRST_EVENT_ID)).thenReturn(true);
+            when(authenticationService.getCurrentUser()).thenReturn(currentUser);
+            when(eventRepository.isUserAttendeeOrOwner(currentUser.getId(), EventConstants.FIRST_EVENT_ID)).thenReturn(true);
+            when(threadRepository.findByIdAndEventId(ThreadConstants.FIRST_THREAD_ID, EventConstants.FIRST_EVENT_ID))
+                    .thenReturn(threadOptional);
+            when(threadReplyRepository.findByIdAndThreadId(ThreadReplyConstants.FIRST_REPLY_ID, ThreadConstants.FIRST_THREAD_ID))
+                    .thenReturn(Optional.of(threadReply));
+        }
+
+        private void verifyNoDeleteSideEffects() {
+            verify(threadReplyRepository, never()).delete(any(ThreadReply.class));
+            verify(threadReplyRepository, never()).flush();
+            verify(threadRepository, never()).decrementReplyCountAndRecomputeLastActivity(any(UUID.class));
+            verifyNoInteractions(notificationCommandService);
+        }
+
+        @Test
+        @DisplayName("When deleting reply should delete it and decrement thread counters when performing user is the replier")
+        public void whenDeletingReplyShouldDeleteItWhenPerformingUserIsTheReplier() {
+            setupSuccessfulDeleteMocks(secondUser);
+
+            threadReplyService.deleteThreadReplyInEventThread(EventConstants.FIRST_EVENT_ID, ThreadConstants.FIRST_THREAD_ID, ThreadReplyConstants.FIRST_REPLY_ID);
+
+            verify(threadReplyRepository, times(1)).delete(threadReply);
+            verify(threadReplyRepository, times(1)).flush();
+            verify(threadRepository, times(1)).decrementReplyCountAndRecomputeLastActivity(ThreadConstants.FIRST_THREAD_ID);
+            verifyNoInteractions(notificationCommandService);
+        }
+
+        @Test
+        @DisplayName("When deleting reply should delete it when performing user is the event owner but not the replier")
+        public void whenDeletingReplyShouldDeleteItWhenPerformingUserIsTheEventOwnerButNotTheReplier() {
+            setupSuccessfulDeleteMocks(firstUser);
+
+            threadReplyService.deleteThreadReplyInEventThread(EventConstants.FIRST_EVENT_ID, ThreadConstants.FIRST_THREAD_ID, ThreadReplyConstants.FIRST_REPLY_ID);
+
+            verify(threadReplyRepository, times(1)).delete(threadReply);
+            verify(threadReplyRepository, times(1)).flush();
+            verify(threadRepository, times(1)).decrementReplyCountAndRecomputeLastActivity(ThreadConstants.FIRST_THREAD_ID);
+            verifyNoInteractions(notificationCommandService);
+        }
+
+        @Test
+        @DisplayName("When deleting reply should delete it when performing user is the event owner and replier is null")
+        public void whenDeletingReplyShouldDeleteItWhenPerformingUserIsEventOwnerAndReplierIsNull() {
+            ThreadReply orphanedReply = ThreadReplyTestBuilder.firstReply().thread(thread).replier(null).build();
+            when(eventRepository.existsById(EventConstants.FIRST_EVENT_ID)).thenReturn(true);
+            when(authenticationService.getCurrentUser()).thenReturn(firstUser);
+            when(eventRepository.isUserAttendeeOrOwner(firstUser.getId(), EventConstants.FIRST_EVENT_ID)).thenReturn(true);
+            when(threadRepository.findByIdAndEventId(ThreadConstants.FIRST_THREAD_ID, EventConstants.FIRST_EVENT_ID))
+                    .thenReturn(threadOptional);
+            when(threadReplyRepository.findByIdAndThreadId(ThreadReplyConstants.FIRST_REPLY_ID, ThreadConstants.FIRST_THREAD_ID))
+                    .thenReturn(Optional.of(orphanedReply));
+
+            threadReplyService.deleteThreadReplyInEventThread(EventConstants.FIRST_EVENT_ID, ThreadConstants.FIRST_THREAD_ID, ThreadReplyConstants.FIRST_REPLY_ID);
+
+            verify(threadReplyRepository, times(1)).delete(orphanedReply);
+            verify(threadReplyRepository, times(1)).flush();
+            verify(threadRepository, times(1)).decrementReplyCountAndRecomputeLastActivity(ThreadConstants.FIRST_THREAD_ID);
+            verifyNoInteractions(notificationCommandService);
+        }
+
+        @Test
+        @DisplayName("When deleting reply should delete it when performing user is the replier and event owner is null")
+        public void whenDeletingReplyShouldDeleteItWhenPerformingUserIsReplierAndEventOwnerIsNull() {
+            Event ownerlessEvent = EventTestBuilder.firstEvent().owner(null).city(cityWarsaw).build();
+            Thread threadOnOwnerlessEvent = ThreadTestBuilder.firstThread().owner(firstUser).event(ownerlessEvent).build();
+            ThreadReply replyOnOwnerlessEvent = ThreadReplyTestBuilder.firstReply().thread(threadOnOwnerlessEvent).replier(secondUser).build();
+            when(eventRepository.existsById(EventConstants.FIRST_EVENT_ID)).thenReturn(true);
+            when(authenticationService.getCurrentUser()).thenReturn(secondUser);
+            when(eventRepository.isUserAttendeeOrOwner(secondUser.getId(), EventConstants.FIRST_EVENT_ID)).thenReturn(true);
+            when(threadRepository.findByIdAndEventId(ThreadConstants.FIRST_THREAD_ID, EventConstants.FIRST_EVENT_ID))
+                    .thenReturn(Optional.of(threadOnOwnerlessEvent));
+            when(threadReplyRepository.findByIdAndThreadId(ThreadReplyConstants.FIRST_REPLY_ID, ThreadConstants.FIRST_THREAD_ID))
+                    .thenReturn(Optional.of(replyOnOwnerlessEvent));
+
+            threadReplyService.deleteThreadReplyInEventThread(EventConstants.FIRST_EVENT_ID, ThreadConstants.FIRST_THREAD_ID, ThreadReplyConstants.FIRST_REPLY_ID);
+
+            verify(threadReplyRepository, times(1)).delete(replyOnOwnerlessEvent);
+            verify(threadReplyRepository, times(1)).flush();
+            verify(threadRepository, times(1)).decrementReplyCountAndRecomputeLastActivity(ThreadConstants.FIRST_THREAD_ID);
+            verifyNoInteractions(notificationCommandService);
+        }
+
+        @Test
+        @DisplayName("When deleting reply should throw NotThreadReplyOwnerException when replier is null and performing user is a non-owner attendee")
+        public void whenDeletingReplyShouldThrowNotThreadReplyOwnerExceptionWhenReplierIsNullAndPerformingUserIsNonOwnerAttendee() {
+            ThreadReply orphanedReply = ThreadReplyTestBuilder.firstReply().thread(thread).replier(null).build();
+            when(eventRepository.existsById(EventConstants.FIRST_EVENT_ID)).thenReturn(true);
+            when(authenticationService.getCurrentUser()).thenReturn(secondUser);
+            when(eventRepository.isUserAttendeeOrOwner(secondUser.getId(), EventConstants.FIRST_EVENT_ID)).thenReturn(true);
+            when(threadRepository.findByIdAndEventId(ThreadConstants.FIRST_THREAD_ID, EventConstants.FIRST_EVENT_ID))
+                    .thenReturn(threadOptional);
+            when(threadReplyRepository.findByIdAndThreadId(ThreadReplyConstants.FIRST_REPLY_ID, ThreadConstants.FIRST_THREAD_ID))
+                    .thenReturn(Optional.of(orphanedReply));
+
+            assertThatThrownBy(() -> threadReplyService.deleteThreadReplyInEventThread(EventConstants.FIRST_EVENT_ID, ThreadConstants.FIRST_THREAD_ID, ThreadReplyConstants.FIRST_REPLY_ID))
+                    .isInstanceOf(NotThreadReplyOwnerException.class);
+
+            verifyNoDeleteSideEffects();
+        }
+
+        @Test
+        @DisplayName("When deleting reply should throw NotThreadReplyOwnerException when both replier and event owner are null")
+        public void whenDeletingReplyShouldThrowNotThreadReplyOwnerExceptionWhenBothReplierAndEventOwnerAreNull() {
+            Event ownerlessEvent = EventTestBuilder.firstEvent().owner(null).city(cityWarsaw).build();
+            Thread threadOnOwnerlessEvent = ThreadTestBuilder.firstThread().owner(firstUser).event(ownerlessEvent).build();
+            ThreadReply orphanedReply = ThreadReplyTestBuilder.firstReply().thread(threadOnOwnerlessEvent).replier(null).build();
+            when(eventRepository.existsById(EventConstants.FIRST_EVENT_ID)).thenReturn(true);
+            when(authenticationService.getCurrentUser()).thenReturn(secondUser);
+            when(eventRepository.isUserAttendeeOrOwner(secondUser.getId(), EventConstants.FIRST_EVENT_ID)).thenReturn(true);
+            when(threadRepository.findByIdAndEventId(ThreadConstants.FIRST_THREAD_ID, EventConstants.FIRST_EVENT_ID))
+                    .thenReturn(Optional.of(threadOnOwnerlessEvent));
+            when(threadReplyRepository.findByIdAndThreadId(ThreadReplyConstants.FIRST_REPLY_ID, ThreadConstants.FIRST_THREAD_ID))
+                    .thenReturn(Optional.of(orphanedReply));
+
+            assertThatThrownBy(() -> threadReplyService.deleteThreadReplyInEventThread(EventConstants.FIRST_EVENT_ID, ThreadConstants.FIRST_THREAD_ID, ThreadReplyConstants.FIRST_REPLY_ID))
+                    .isInstanceOf(NotThreadReplyOwnerException.class);
+
+            verifyNoDeleteSideEffects();
+        }
+
+        @Test
+        @DisplayName("When deleting reply should throw EventNotFoundException if there is no event with given id")
+        public void whenDeletingReplyShouldThrowEventNotFoundExceptionIfThereIsNoEventWithGivenId() {
+            when(eventRepository.existsById(EventConstants.FIRST_EVENT_ID)).thenReturn(false);
+
+            assertThatThrownBy(() -> threadReplyService.deleteThreadReplyInEventThread(EventConstants.FIRST_EVENT_ID, ThreadConstants.FIRST_THREAD_ID, ThreadReplyConstants.FIRST_REPLY_ID))
+                    .isInstanceOf(EventNotFoundException.class);
+
+            verifyNoDeleteSideEffects();
+        }
+
+        @Test
+        @DisplayName("When deleting reply should throw NotEventAttendeeException if performing user does not attend event")
+        public void whenDeletingReplyShouldThrowNotEventAttendeeExceptionIfPerformingUserDoesNotAttendEvent() {
+            when(eventRepository.existsById(EventConstants.FIRST_EVENT_ID)).thenReturn(true);
+            when(authenticationService.getCurrentUser()).thenReturn(secondUser);
+            when(eventRepository.isUserAttendeeOrOwner(secondUser.getId(), EventConstants.FIRST_EVENT_ID)).thenReturn(false);
+
+            assertThatThrownBy(() -> threadReplyService.deleteThreadReplyInEventThread(EventConstants.FIRST_EVENT_ID, ThreadConstants.FIRST_THREAD_ID, ThreadReplyConstants.FIRST_REPLY_ID))
+                    .isInstanceOf(NotEventAttendeeException.class);
+
+            verifyNoDeleteSideEffects();
+        }
+
+        @Test
+        @DisplayName("When deleting reply should throw ThreadNotFoundInEventException if there is no thread with given id in event")
+        public void whenDeletingReplyShouldThrowThreadNotFoundInEventExceptionIfThereIsNoThreadWithGivenIdInEvent() {
+            when(eventRepository.existsById(EventConstants.FIRST_EVENT_ID)).thenReturn(true);
+            when(authenticationService.getCurrentUser()).thenReturn(firstUser);
+            when(eventRepository.isUserAttendeeOrOwner(firstUser.getId(), EventConstants.FIRST_EVENT_ID)).thenReturn(true);
+            when(threadRepository.findByIdAndEventId(ThreadConstants.FIRST_THREAD_ID, EventConstants.FIRST_EVENT_ID))
+                    .thenReturn(Optional.empty());
+
+            assertThatThrownBy(() -> threadReplyService.deleteThreadReplyInEventThread(EventConstants.FIRST_EVENT_ID, ThreadConstants.FIRST_THREAD_ID, ThreadReplyConstants.FIRST_REPLY_ID))
+                    .isInstanceOf(ThreadNotFoundInEventException.class);
+
+            verifyNoDeleteSideEffects();
+        }
+
+        @Test
+        @DisplayName("When deleting reply should throw ReplyNotFoundInThreadException if there is no reply with given id in thread")
+        public void whenDeletingReplyShouldThrowReplyNotFoundInThreadExceptionIfThereIsNoReplyWithGivenIdInThread() {
+            when(eventRepository.existsById(EventConstants.FIRST_EVENT_ID)).thenReturn(true);
+            when(authenticationService.getCurrentUser()).thenReturn(firstUser);
+            when(eventRepository.isUserAttendeeOrOwner(firstUser.getId(), EventConstants.FIRST_EVENT_ID)).thenReturn(true);
+            when(threadRepository.findByIdAndEventId(ThreadConstants.FIRST_THREAD_ID, EventConstants.FIRST_EVENT_ID))
+                    .thenReturn(threadOptional);
+            when(threadReplyRepository.findByIdAndThreadId(ThreadReplyConstants.FIRST_REPLY_ID, ThreadConstants.FIRST_THREAD_ID))
+                    .thenReturn(Optional.empty());
+
+            assertThatThrownBy(() -> threadReplyService.deleteThreadReplyInEventThread(EventConstants.FIRST_EVENT_ID, ThreadConstants.FIRST_THREAD_ID, ThreadReplyConstants.FIRST_REPLY_ID))
+                    .isInstanceOf(ReplyNotFoundInThreadException.class);
+
+            verifyNoDeleteSideEffects();
+        }
+
+        @Test
+        @DisplayName("When deleting reply should throw NotThreadReplyOwnerException if performing user is neither replier nor event owner")
+        public void whenDeletingReplyShouldThrowNotThreadReplyOwnerExceptionIfPerformingUserIsNeitherReplierNorEventOwner() {
+            ThreadReply firstUserReply = ThreadReplyTestBuilder.firstReply().thread(thread).replier(firstUser).build();
+            when(eventRepository.existsById(EventConstants.FIRST_EVENT_ID)).thenReturn(true);
+            when(authenticationService.getCurrentUser()).thenReturn(secondUser);
+            when(eventRepository.isUserAttendeeOrOwner(secondUser.getId(), EventConstants.FIRST_EVENT_ID)).thenReturn(true);
+            when(threadRepository.findByIdAndEventId(ThreadConstants.FIRST_THREAD_ID, EventConstants.FIRST_EVENT_ID))
+                    .thenReturn(threadOptional);
+            when(threadReplyRepository.findByIdAndThreadId(ThreadReplyConstants.FIRST_REPLY_ID, ThreadConstants.FIRST_THREAD_ID))
+                    .thenReturn(Optional.of(firstUserReply));
+
+            assertThatThrownBy(() -> threadReplyService.deleteThreadReplyInEventThread(EventConstants.FIRST_EVENT_ID, ThreadConstants.FIRST_THREAD_ID, ThreadReplyConstants.FIRST_REPLY_ID))
+                    .isInstanceOf(NotThreadReplyOwnerException.class);
+
+            verifyNoDeleteSideEffects();
+        }
+
+        @Test
+        @DisplayName("When deleting reply should throw NotThreadReplyOwnerException when performing user is only the thread owner")
+        public void whenDeletingReplyShouldThrowNotThreadReplyOwnerExceptionWhenPerformingUserIsOnlyTheThreadOwner() {
+            Thread secondUserThread = ThreadTestBuilder.firstThread().owner(secondUser).event(event).build();
+            ThreadReply firstUserReply = ThreadReplyTestBuilder.firstReply().thread(secondUserThread).replier(firstUser).build();
+            when(eventRepository.existsById(EventConstants.FIRST_EVENT_ID)).thenReturn(true);
+            when(authenticationService.getCurrentUser()).thenReturn(secondUser);
+            when(eventRepository.isUserAttendeeOrOwner(secondUser.getId(), EventConstants.FIRST_EVENT_ID)).thenReturn(true);
+            when(threadRepository.findByIdAndEventId(ThreadConstants.FIRST_THREAD_ID, EventConstants.FIRST_EVENT_ID))
+                    .thenReturn(Optional.of(secondUserThread));
+            when(threadReplyRepository.findByIdAndThreadId(ThreadReplyConstants.FIRST_REPLY_ID, ThreadConstants.FIRST_THREAD_ID))
+                    .thenReturn(Optional.of(firstUserReply));
+
+            assertThatThrownBy(() -> threadReplyService.deleteThreadReplyInEventThread(EventConstants.FIRST_EVENT_ID, ThreadConstants.FIRST_THREAD_ID, ThreadReplyConstants.FIRST_REPLY_ID))
+                    .isInstanceOf(NotThreadReplyOwnerException.class);
+
+            verifyNoDeleteSideEffects();
+        }
+
+        @Test
+        @DisplayName("When deleting reply should delete it even if the event has already happened")
+        public void whenDeletingReplyShouldDeleteItEvenIfTheEventHasAlreadyHappened() {
+            Event pastEvent = EventTestBuilder.pastEvent().owner(firstUser).city(cityWarsaw).build();
+            Thread pastThread = ThreadTestBuilder.firstThread().owner(firstUser).event(pastEvent).build();
+            ThreadReply pastReply = ThreadReplyTestBuilder.firstReply().thread(pastThread).replier(secondUser).build();
+
+            when(eventRepository.existsById(EventConstants.PAST_EVENT_ID)).thenReturn(true);
+            when(authenticationService.getCurrentUser()).thenReturn(secondUser);
+            when(eventRepository.isUserAttendeeOrOwner(secondUser.getId(), EventConstants.PAST_EVENT_ID)).thenReturn(true);
+            when(threadRepository.findByIdAndEventId(ThreadConstants.FIRST_THREAD_ID, EventConstants.PAST_EVENT_ID))
+                    .thenReturn(Optional.of(pastThread));
+            when(threadReplyRepository.findByIdAndThreadId(ThreadReplyConstants.FIRST_REPLY_ID, ThreadConstants.FIRST_THREAD_ID))
+                    .thenReturn(Optional.of(pastReply));
+
+            threadReplyService.deleteThreadReplyInEventThread(EventConstants.PAST_EVENT_ID, ThreadConstants.FIRST_THREAD_ID, ThreadReplyConstants.FIRST_REPLY_ID);
+
+            verify(threadReplyRepository, times(1)).delete(pastReply);
+            verify(threadReplyRepository, times(1)).flush();
+            verify(threadRepository, times(1)).decrementReplyCountAndRecomputeLastActivity(ThreadConstants.FIRST_THREAD_ID);
+            verifyNoInteractions(notificationCommandService);
+        }
+    }
 }

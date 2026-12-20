@@ -59,6 +59,17 @@ public class TestDataInitializer {
         }
     }
 
+    public UUID setupFileInEventBySecondUser(UUID eventId) throws IOException {
+        try {
+            FileUploadDto fileUploadDto = new FileUploadDtoTestBuilder().build();
+            authHelper.setupSecurityContextForSecondUser();
+            UUID fileId = fileService.uploadFileToEvent(fileUploadDto, eventId).getId();
+            return fileId;
+        } finally {
+            SecurityContextHolder.clearContext();
+        }
+    }
+
     public UUID setupEventByFirstUser(){
         try {
             EventCreateDto eventCreateDto = EventCreateDtoTestBuilder.secondEvent().build();

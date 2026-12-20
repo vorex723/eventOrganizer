@@ -1,6 +1,10 @@
 package com.mazurek.eventOrganizer.threadReply;
 
 import com.mazurek.eventOrganizer.DeletionService;
+import com.mazurek.eventOrganizer.city.City;
+import com.mazurek.eventOrganizer.city.CityRepository;
+import com.mazurek.eventOrganizer.event.Event;
+import com.mazurek.eventOrganizer.event.EventRepository;
 import com.mazurek.eventOrganizer.event.EventService;
 import com.mazurek.eventOrganizer.exception.auth.UserNotAuthenticatedException;
 import com.mazurek.eventOrganizer.exception.common.InvalidPageNumberException;
@@ -11,6 +15,10 @@ import com.mazurek.eventOrganizer.exception.user.UserNotFoundException;
 import com.mazurek.eventOrganizer.testData.AuthHelper;
 import com.mazurek.eventOrganizer.testData.TestDataInitializer;
 import com.mazurek.eventOrganizer.testData.TestPersistenceQueries;
+import com.mazurek.eventOrganizer.testData.builders.CityTestBuilder;
+import com.mazurek.eventOrganizer.testData.builders.EventTestBuilder;
+import com.mazurek.eventOrganizer.testData.builders.ThreadReplyTestBuilder;
+import com.mazurek.eventOrganizer.testData.builders.ThreadTestBuilder;
 import com.mazurek.eventOrganizer.testData.builders.dto.ThreadReplyCreateDtoTestBuilder;
 import com.mazurek.eventOrganizer.thread.*;
 import com.mazurek.eventOrganizer.thread.Thread;
@@ -19,6 +27,8 @@ import com.mazurek.eventOrganizer.threadReply.dto.ThreadReplyDto;
 import com.mazurek.eventOrganizer.threadReply.dto.ThreadReplyPageDto;
 import com.mazurek.eventOrganizer.user.User;
 import com.mazurek.eventOrganizer.user.UserRepository;
+import jakarta.persistence.EntityManager;
+import jakarta.persistence.PersistenceContext;
 import org.assertj.core.api.SoftAssertions;
 import org.junit.jupiter.api.*;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -26,9 +36,10 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.security.core.context.SecurityContextHolder;
 
+import java.time.Instant;
+import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
-import java.time.Instant;
 import java.util.UUID;
 
 import static com.mazurek.eventOrganizer.testData.TestConstants.*;
@@ -50,6 +61,12 @@ public class ThreadReplyServiceImplIntegrationTest {
     private UserRepository userRepository;
     @Autowired
     private ThreadRepository threadRepository;
+    @Autowired
+    private EventRepository eventRepository;
+    @Autowired
+    private CityRepository cityRepository;
+    @PersistenceContext
+    private EntityManager entityManager;
     @Autowired
     private ThreadReplyRepository threadReplyRepository;
     @Autowired
@@ -901,6 +918,287 @@ public class ThreadReplyServiceImplIntegrationTest {
             assertThat(persistenceQueries.threadState())
                     .as("Reading threads or replies must not mutate committed rows or outbox")
                     .isEqualTo(beforeRead);
+        }
+    }
+
+    @Nested
+    @DisplayName("Delete thread reply tests:")
+    class DeleteThreadReplyTests {
+
+        private UUID seededThreadId;
+        private Instant earliestReplyDate = TimeConstants.ONE_HOUR_AGO.plus(10, java.time.temporal.ChronoUnit.MINUTES);
+        private Instant middleReplyDate = TimeConstants.ONE_HOUR_AGO.plus(20, java.time.temporal.ChronoUnit.MINUTES);
+        private Instant latestReplyDate = TimeConstants.NOW;
+
+        /**
+         * Service-created replies all share the fixed clock, which cannot distinguish lastActivity
+         * recomputation, so counter cases seed rows directly with distinct reply dates.
+         */
+        private List<UUID> seedThreadWithDatedReplies(int replyCount) {
+            Event event = requirePresent(eventRepository.findById(savedEventId), "Expected event to exist");
+            User firstUser = userRepository.findByEmail(UserConstants.FIRST_USER_EMAIL).orElseThrow(UserNotFoundException::new);
+
+            Thread thread = ThreadTestBuilder.firstThread()
+                    .id(null)
+                    .event(event)
+                    .owner(firstUser)
+                    .createDate(TimeConstants.ONE_HOUR_AGO)
+                    .lastUpdate(TimeConstants.ONE_HOUR_AGO)
+                    .lastActivity(replyCount == 0 ? TimeConstants.ONE_HOUR_AGO : latestReplyDate)
+                    .build();
+            thread.setReplyCount(replyCount);
+            Thread savedThread = threadRepository.saveAndFlush(thread);
+            seededThreadId = savedThread.getId();
+
+            List<Instant> dates = replyCount == 1
+                    ? List.of(latestReplyDate)
+                    : List.of(earliestReplyDate, middleReplyDate, latestReplyDate);
+            List<UUID> replyIds = new ArrayList<>();
+            for (Instant date : dates.subList(0, replyCount)) {
+                ThreadReply reply = ThreadReplyTestBuilder.firstReply()
+                        .id(null)
+                        .thread(savedThread)
+                        .replier(firstUser)
+                        .replyDate(date)
+                        .lastUpdate(date)
+                        .build();
+                replyIds.add(threadReplyRepository.saveAndFlush(reply).getId());
+            }
+            // Drop the managed Thread snapshot so the service's counter update cannot trip optimistic locking at test cleanup.
+            entityManager.clear();
+            return replyIds;
+        }
+
+        private Thread storedThread() {
+            return requirePresent(threadRepository.findById(seededThreadId), "Expected thread to exist");
+        }
+
+        @Test
+        @DisplayName("When deleting reply should delete it and decrement reply count when performing user is the replier")
+        public void whenDeletingReplyShouldDeleteItAndDecrementReplyCountWhenPerformingUserIsTheReplier() {
+            List<UUID> replyIds = seedThreadWithDatedReplies(3);
+
+            authHelper.setupSecurityContextForFirstUser();
+            threadReplyService.deleteThreadReplyInEventThread(savedEventId, seededThreadId, replyIds.get(0));
+
+            assertThat(threadReplyRepository.findById(replyIds.get(0))).isEmpty();
+            assertThat(storedThread().getReplyCount()).isEqualTo(2);
+        }
+
+        @Test
+        @DisplayName("When deleting latest reply should recompute thread last activity from remaining replies")
+        public void whenDeletingLatestReplyShouldRecomputeThreadLastActivityFromRemainingReplies() {
+            List<UUID> replyIds = seedThreadWithDatedReplies(3);
+            long versionBefore = storedThread().getVersion();
+
+            authHelper.setupSecurityContextForFirstUser();
+            threadReplyService.deleteThreadReplyInEventThread(savedEventId, seededThreadId, replyIds.get(2));
+
+            assertThat(storedThread().getLastActivity()).isEqualTo(middleReplyDate);
+            assertThat(storedThread().getReplyCount()).isEqualTo(2);
+            assertThat(storedThread().getVersion()).isEqualTo(versionBefore + 1);
+        }
+
+        @Test
+        @DisplayName("When deleting earliest reply should keep thread last activity unchanged")
+        public void whenDeletingEarliestReplyShouldKeepThreadLastActivityUnchanged() {
+            List<UUID> replyIds = seedThreadWithDatedReplies(3);
+
+            authHelper.setupSecurityContextForFirstUser();
+            threadReplyService.deleteThreadReplyInEventThread(savedEventId, seededThreadId, replyIds.get(0));
+
+            assertThat(storedThread().getLastActivity()).isEqualTo(latestReplyDate);
+            assertThat(storedThread().getReplyCount()).isEqualTo(2);
+        }
+
+        @Test
+        @DisplayName("When deleting only reply should reset last activity to thread creation date")
+        public void whenDeletingOnlyReplyShouldResetLastActivityToThreadCreationDate() {
+            List<UUID> replyIds = seedThreadWithDatedReplies(1);
+
+            authHelper.setupSecurityContextForFirstUser();
+            threadReplyService.deleteThreadReplyInEventThread(savedEventId, seededThreadId, replyIds.get(0));
+
+            assertThat(storedThread().getReplyCount()).isZero();
+            assertThat(storedThread().getLastActivity()).isEqualTo(TimeConstants.ONE_HOUR_AGO);
+        }
+
+        @Test
+        @DisplayName("When deleting reply should not decrement reply count below zero")
+        public void whenDeletingReplyShouldNotDecrementReplyCountBelowZero() {
+            // Seed a thread whose counter is already stale (0) but still has a deletable reply row.
+            Event event = requirePresent(eventRepository.findById(savedEventId), "Expected event to exist");
+            User firstUser = userRepository.findByEmail(UserConstants.FIRST_USER_EMAIL).orElseThrow(UserNotFoundException::new);
+            Thread thread = ThreadTestBuilder.firstThread()
+                    .id(null).event(event).owner(firstUser)
+                    .createDate(TimeConstants.ONE_HOUR_AGO).lastUpdate(TimeConstants.ONE_HOUR_AGO)
+                    .lastActivity(latestReplyDate).build();
+            thread.setReplyCount(0);
+            Thread savedThread = threadRepository.saveAndFlush(thread);
+            ThreadReply reply = ThreadReplyTestBuilder.firstReply()
+                    .id(null).thread(savedThread).replier(firstUser)
+                    .replyDate(latestReplyDate).lastUpdate(latestReplyDate).build();
+            threadReplyRepository.saveAndFlush(reply);
+            entityManager.clear();
+
+            authHelper.setupSecurityContextForFirstUser();
+            threadReplyService.deleteThreadReplyInEventThread(savedEventId, savedThread.getId(), reply.getId());
+
+            Thread afterDelete = requirePresent(threadRepository.findById(savedThread.getId()), "Expected thread to exist");
+            assertThat(afterDelete.getReplyCount()).isZero();
+            assertThat(afterDelete.getLastActivity()).isEqualTo(TimeConstants.ONE_HOUR_AGO);
+        }
+
+        @Test
+        @DisplayName("When deleting reply should delete it when performing user is the event owner but not the replier")
+        public void whenDeletingReplyShouldDeleteItWhenPerformingUserIsTheEventOwnerButNotTheReplier() {
+            testDataInitializer.addSecondUserToAttendees(savedEventId);
+            UUID replyId = testDataInitializer.setupThreadReplyInThreadBySecondUser(savedEventId, savedThreadId);
+
+            authHelper.setupSecurityContextForFirstUser();
+            threadReplyService.deleteThreadReplyInEventThread(savedEventId, savedThreadId, replyId);
+
+            assertThat(threadReplyRepository.findById(replyId)).isEmpty();
+        }
+
+        @Test
+        @DisplayName("When deleting reply should preserve notifications and deliveries")
+        public void whenDeletingReplyShouldPreserveNotificationsAndDeliveries() {
+            UUID replyId = testDataInitializer.setupThreadReplyInThreadByFirstUser(savedEventId, savedThreadId);
+            var beforeOperation = persistenceQueries.threadState();
+
+            authHelper.setupSecurityContextForFirstUser();
+            threadReplyService.deleteThreadReplyInEventThread(savedEventId, savedThreadId, replyId);
+
+            var afterOperation = persistenceQueries.threadState();
+            assertThat(afterOperation.get("notifications")).isEqualTo(beforeOperation.get("notifications"));
+            assertThat(afterOperation.get("deliveries")).isEqualTo(beforeOperation.get("deliveries"));
+        }
+
+        @Test
+        @DisplayName("When deleting reply should throw EventNotFoundException if there is no event with given id")
+        public void whenDeletingReplyShouldThrowEventNotFoundExceptionIfThereIsNoEventWithGivenId() {
+            UUID replyId = testDataInitializer.setupThreadReplyInThreadByFirstUser(savedEventId, savedThreadId);
+            authHelper.setupSecurityContextForFirstUser();
+
+            var beforeOperation = persistenceQueries.threadState();
+
+            assertThatThrownBy(() -> threadReplyService.deleteThreadReplyInEventThread(EventConstants.NOT_EXISTING_EVENT_ID, savedThreadId, replyId))
+                    .isInstanceOf(EventNotFoundException.class);
+            assertThat(persistenceQueries.threadState())
+                    .as("Rejected operation must preserve committed rows and outbox")
+                    .isEqualTo(beforeOperation);
+        }
+
+        @Test
+        @DisplayName("When deleting reply should throw NotEventAttendeeException if performing user does not attend event")
+        public void whenDeletingReplyShouldThrowNotEventAttendeeExceptionIfPerformingUserDoesNotAttendEvent() {
+            UUID replyId = testDataInitializer.setupThreadReplyInThreadByFirstUser(savedEventId, savedThreadId);
+            authHelper.setupSecurityContextForSecondUser();
+
+            var beforeOperation = persistenceQueries.threadState();
+
+            assertThatThrownBy(() -> threadReplyService.deleteThreadReplyInEventThread(savedEventId, savedThreadId, replyId))
+                    .isInstanceOf(NotEventAttendeeException.class);
+            assertThat(persistenceQueries.threadState())
+                    .as("Rejected operation must preserve committed rows and outbox")
+                    .isEqualTo(beforeOperation);
+        }
+
+        @Test
+        @DisplayName("When deleting reply should throw ThreadNotFoundInEventException if there is no thread with given id in event")
+        public void whenDeletingReplyShouldThrowThreadNotFoundInEventExceptionIfThereIsNoThreadWithGivenIdInEvent() {
+            UUID replyId = testDataInitializer.setupThreadReplyInThreadByFirstUser(savedEventId, savedThreadId);
+            authHelper.setupSecurityContextForFirstUser();
+
+            var beforeOperation = persistenceQueries.threadState();
+
+            assertThatThrownBy(() -> threadReplyService.deleteThreadReplyInEventThread(savedEventId, ThreadConstants.NOT_EXISTING_THREAD_ID, replyId))
+                    .isInstanceOf(ThreadNotFoundInEventException.class);
+            assertThat(persistenceQueries.threadState())
+                    .as("Rejected operation must preserve committed rows and outbox")
+                    .isEqualTo(beforeOperation);
+        }
+
+        @Test
+        @DisplayName("When deleting reply should throw ReplyNotFoundInThreadException if there is no reply with given id in thread")
+        public void whenDeletingReplyShouldThrowReplyNotFoundInThreadExceptionIfThereIsNoReplyWithGivenIdInThread() {
+            authHelper.setupSecurityContextForFirstUser();
+
+            var beforeOperation = persistenceQueries.threadState();
+
+            assertThatThrownBy(() -> threadReplyService.deleteThreadReplyInEventThread(savedEventId, savedThreadId, ThreadReplyConstants.NOT_EXISTING_REPLY_ID))
+                    .isInstanceOf(ReplyNotFoundInThreadException.class);
+            assertThat(persistenceQueries.threadState())
+                    .as("Rejected operation must preserve committed rows and outbox")
+                    .isEqualTo(beforeOperation);
+        }
+
+        @Test
+        @DisplayName("When deleting reply should throw ReplyNotFoundInThreadException if reply belongs to a different thread")
+        public void whenDeletingReplyShouldThrowReplyNotFoundInThreadExceptionIfReplyBelongsToDifferentThread() {
+            UUID otherThreadId = testDataInitializer.setupThreadInEventByFirstUser(savedEventId);
+            UUID replyId = testDataInitializer.setupThreadReplyInThreadByFirstUser(savedEventId, otherThreadId);
+            authHelper.setupSecurityContextForFirstUser();
+
+            var beforeOperation = persistenceQueries.threadState();
+
+            assertThatThrownBy(() -> threadReplyService.deleteThreadReplyInEventThread(savedEventId, savedThreadId, replyId))
+                    .isInstanceOf(ReplyNotFoundInThreadException.class);
+            assertThat(persistenceQueries.threadState())
+                    .as("Rejected operation must preserve committed rows and outbox")
+                    .isEqualTo(beforeOperation);
+        }
+
+        @Test
+        @DisplayName("When deleting reply should throw NotThreadReplyOwnerException if performing user is neither replier nor event owner")
+        public void whenDeletingReplyShouldThrowNotThreadReplyOwnerExceptionIfPerformingUserIsNeitherReplierNorEventOwner() {
+            UUID replyId = testDataInitializer.setupThreadReplyInThreadByFirstUser(savedEventId, savedThreadId);
+            testDataInitializer.addSecondUserToAttendees(savedEventId);
+            authHelper.setupSecurityContextForSecondUser();
+
+            var beforeOperation = persistenceQueries.threadState();
+
+            assertThatThrownBy(() -> threadReplyService.deleteThreadReplyInEventThread(savedEventId, savedThreadId, replyId))
+                    .isInstanceOf(NotThreadReplyOwnerException.class);
+            assertThat(persistenceQueries.threadState())
+                    .as("Rejected operation must preserve committed rows and outbox")
+                    .isEqualTo(beforeOperation);
+        }
+
+        @Test
+        @DisplayName("When deleting reply should throw NotThreadReplyOwnerException when performing user is only the thread owner")
+        public void whenDeletingReplyShouldThrowNotThreadReplyOwnerExceptionWhenPerformingUserIsOnlyTheThreadOwner() {
+            // Thread created by second user; reply by first user; second user is thread owner but neither replier nor event owner.
+            testDataInitializer.addSecondUserToAttendees(savedEventId);
+            UUID secondUserThreadId = testDataInitializer.setupThreadInEventBySecondUser(savedEventId);
+            UUID replyId = testDataInitializer.setupThreadReplyInThreadByFirstUser(savedEventId, secondUserThreadId);
+            authHelper.setupSecurityContextForSecondUser();
+
+            var beforeOperation = persistenceQueries.threadState();
+
+            assertThatThrownBy(() -> threadReplyService.deleteThreadReplyInEventThread(savedEventId, secondUserThreadId, replyId))
+                    .isInstanceOf(NotThreadReplyOwnerException.class);
+            assertThat(persistenceQueries.threadState())
+                    .as("Rejected operation must preserve committed rows and outbox")
+                    .isEqualTo(beforeOperation);
+        }
+
+        @Test
+        @DisplayName("When deleting reply should delete it even if the event has already happened")
+        public void whenDeletingReplyShouldDeleteItEvenIfTheEventHasAlreadyHappened() {
+            User firstUser = userRepository.findByEmail(UserConstants.FIRST_USER_EMAIL).orElseThrow(UserNotFoundException::new);
+            City city = cityRepository.findByExternalId(CitiesConstants.WARSAW_EXTERNAL_ID)
+                    .orElseGet(() -> cityRepository.saveAndFlush(CityTestBuilder.warsaw().id(null).build()));
+            UUID pastEventId = eventRepository.saveAndFlush(
+                    EventTestBuilder.pastEvent().id(null).city(city).owner(firstUser).build()).getId();
+            UUID pastThreadId = testDataInitializer.setupThreadInEventByFirstUser(pastEventId);
+            UUID replyId = testDataInitializer.setupThreadReplyInThreadByFirstUser(pastEventId, pastThreadId);
+
+            authHelper.setupSecurityContextForFirstUser();
+            threadReplyService.deleteThreadReplyInEventThread(pastEventId, pastThreadId, replyId);
+
+            assertThat(threadReplyRepository.findById(replyId)).isEmpty();
         }
     }
 }

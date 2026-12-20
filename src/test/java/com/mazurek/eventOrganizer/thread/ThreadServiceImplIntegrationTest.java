@@ -1,7 +1,10 @@
 package com.mazurek.eventOrganizer.thread;
 
 import com.mazurek.eventOrganizer.DeletionService;
+import com.mazurek.eventOrganizer.city.City;
+import com.mazurek.eventOrganizer.city.CityRepository;
 import com.mazurek.eventOrganizer.common.SortDirection;
+import com.mazurek.eventOrganizer.event.EventRepository;
 import com.mazurek.eventOrganizer.event.EventService;
 import com.mazurek.eventOrganizer.exception.event.EventNotFoundException;
 import com.mazurek.eventOrganizer.exception.event.NotEventAttendeeException;
@@ -11,11 +14,14 @@ import com.mazurek.eventOrganizer.exception.user.UserNotFoundException;
 import com.mazurek.eventOrganizer.testData.AuthHelper;
 import com.mazurek.eventOrganizer.testData.TestDataInitializer;
 import com.mazurek.eventOrganizer.testData.TestPersistenceQueries;
+import com.mazurek.eventOrganizer.testData.builders.CityTestBuilder;
+import com.mazurek.eventOrganizer.testData.builders.EventTestBuilder;
 import com.mazurek.eventOrganizer.testData.builders.dto.ThreadCreateDtoTestBuilder;
 import com.mazurek.eventOrganizer.thread.dto.ThreadCreateDto;
 import com.mazurek.eventOrganizer.thread.dto.ThreadDto;
 import com.mazurek.eventOrganizer.thread.dto.ThreadOverviewDto;
 import com.mazurek.eventOrganizer.thread.dto.ThreadOverviewPageDto;
+import com.mazurek.eventOrganizer.threadReply.ThreadReplyRepository;
 import com.mazurek.eventOrganizer.user.User;
 import com.mazurek.eventOrganizer.user.UserRepository;
 import org.assertj.core.api.SoftAssertions;
@@ -53,6 +59,12 @@ public class ThreadServiceImplIntegrationTest {
     private UserRepository userRepository;
     @Autowired
     private ThreadRepository threadRepository;
+    @Autowired
+    private ThreadReplyRepository threadReplyRepository;
+    @Autowired
+    private EventRepository eventRepository;
+    @Autowired
+    private CityRepository cityRepository;
     @Autowired
     private AuthHelper authHelper;
     @Autowired
@@ -786,6 +798,157 @@ public class ThreadServiceImplIntegrationTest {
             assertThat(persistenceQueries.threadState())
                     .as("Reading threads or replies must not mutate committed rows or outbox")
                     .isEqualTo(beforeRead);
+        }
+    }
+
+    @Nested
+    @DisplayName("Delete thread tests:")
+    class DeleteThreadTests {
+
+        @Test
+        @DisplayName("When deleting thread should delete it when performing user is the thread owner")
+        public void whenDeletingThreadShouldDeleteItWhenPerformingUserIsTheThreadOwner() {
+            UUID threadId = testDataInitializer.setupThreadInEventByFirstUser(savedEventId);
+
+            authHelper.setupSecurityContextForFirstUser();
+            threadService.deleteThreadInEvent(savedEventId, threadId);
+
+            assertThat(threadRepository.findById(threadId)).isEmpty();
+            assertThatThrownBy(() -> threadService.getThreadInEvent(savedEventId, threadId))
+                    .isInstanceOf(ThreadNotFoundInEventException.class);
+        }
+
+        @Test
+        @DisplayName("When deleting thread should delete it when performing user is the event owner but not the thread owner")
+        public void whenDeletingThreadShouldDeleteItWhenPerformingUserIsTheEventOwnerButNotTheThreadOwner() {
+            testDataInitializer.addSecondUserToAttendees(savedEventId);
+            UUID threadId = testDataInitializer.setupThreadInEventBySecondUser(savedEventId);
+
+            authHelper.setupSecurityContextForFirstUser();
+            threadService.deleteThreadInEvent(savedEventId, threadId);
+
+            assertThat(threadRepository.findById(threadId)).isEmpty();
+        }
+
+        @Test
+        @DisplayName("When deleting thread should delete all replies in the thread")
+        public void whenDeletingThreadShouldDeleteAllRepliesInTheThread() {
+            UUID threadId = testDataInitializer.setupThreadInEventByFirstUser(savedEventId);
+            List<UUID> replyIds = testDataInitializer.setupThreadRepliesInThreadByFirstUser(savedEventId, threadId, 2);
+
+            authHelper.setupSecurityContextForFirstUser();
+            threadService.deleteThreadInEvent(savedEventId, threadId);
+
+            assertThat(threadRepository.findById(threadId)).isEmpty();
+            replyIds.forEach(replyId -> assertThat(threadReplyRepository.findById(replyId)).isEmpty());
+            assertThat(eventRepository.findById(savedEventId)).isPresent();
+        }
+
+        @Test
+        @DisplayName("When deleting thread should preserve notifications and deliveries")
+        public void whenDeletingThreadShouldPreserveNotificationsAndDeliveries() {
+            UUID threadId = testDataInitializer.setupThreadInEventByFirstUser(savedEventId);
+            var beforeOperation = persistenceQueries.threadState();
+
+            authHelper.setupSecurityContextForFirstUser();
+            threadService.deleteThreadInEvent(savedEventId, threadId);
+
+            var afterOperation = persistenceQueries.threadState();
+            assertThat(afterOperation.get("notifications")).isEqualTo(beforeOperation.get("notifications"));
+            assertThat(afterOperation.get("deliveries")).isEqualTo(beforeOperation.get("deliveries"));
+            assertThat(afterOperation.get("threads")).isEmpty();
+        }
+
+        @Test
+        @DisplayName("When deleting thread should throw EventNotFoundException if there is no event with given id")
+        public void whenDeletingThreadShouldThrowEventNotFoundExceptionIfThereIsNoEventWithGivenId() {
+            UUID threadId = testDataInitializer.setupThreadInEventByFirstUser(savedEventId);
+            authHelper.setupSecurityContextForFirstUser();
+
+            var beforeOperation = persistenceQueries.threadState();
+
+            assertThatThrownBy(() -> threadService.deleteThreadInEvent(EventConstants.NOT_EXISTING_EVENT_ID, threadId))
+                    .isInstanceOf(EventNotFoundException.class);
+            assertThat(persistenceQueries.threadState())
+                    .as("Rejected operation must preserve committed rows and outbox")
+                    .isEqualTo(beforeOperation);
+        }
+
+        @Test
+        @DisplayName("When deleting thread should throw NotEventAttendeeException if performing user does not attend event")
+        public void whenDeletingThreadShouldThrowNotEventAttendeeExceptionIfPerformingUserDoesNotAttendEvent() {
+            UUID threadId = testDataInitializer.setupThreadInEventByFirstUser(savedEventId);
+            authHelper.setupSecurityContextForSecondUser();
+
+            var beforeOperation = persistenceQueries.threadState();
+
+            assertThatThrownBy(() -> threadService.deleteThreadInEvent(savedEventId, threadId))
+                    .isInstanceOf(NotEventAttendeeException.class);
+            assertThat(persistenceQueries.threadState())
+                    .as("Rejected operation must preserve committed rows and outbox")
+                    .isEqualTo(beforeOperation);
+        }
+
+        @Test
+        @DisplayName("When deleting thread should throw ThreadNotFoundInEventException if there is no thread with given id in event")
+        public void whenDeletingThreadShouldThrowThreadNotFoundInEventExceptionIfThereIsNoThreadWithGivenIdInEvent() {
+            authHelper.setupSecurityContextForFirstUser();
+
+            var beforeOperation = persistenceQueries.threadState();
+
+            assertThatThrownBy(() -> threadService.deleteThreadInEvent(savedEventId, ThreadConstants.NOT_EXISTING_THREAD_ID))
+                    .isInstanceOf(ThreadNotFoundInEventException.class);
+            assertThat(persistenceQueries.threadState())
+                    .as("Rejected operation must preserve committed rows and outbox")
+                    .isEqualTo(beforeOperation);
+        }
+
+        @Test
+        @DisplayName("When deleting thread should throw ThreadNotFoundInEventException if thread belongs to a different event")
+        public void whenDeletingThreadShouldThrowThreadNotFoundInEventExceptionIfThreadBelongsToDifferentEvent() {
+            UUID secondEventId = testDataInitializer.setupEventByFirstUser();
+            UUID threadId = testDataInitializer.setupThreadInEventByFirstUser(secondEventId);
+            authHelper.setupSecurityContextForFirstUser();
+
+            var beforeOperation = persistenceQueries.threadState();
+
+            assertThatThrownBy(() -> threadService.deleteThreadInEvent(savedEventId, threadId))
+                    .isInstanceOf(ThreadNotFoundInEventException.class);
+            assertThat(persistenceQueries.threadState())
+                    .as("Rejected operation must preserve committed rows and outbox")
+                    .isEqualTo(beforeOperation);
+        }
+
+        @Test
+        @DisplayName("When deleting thread should throw NotThreadOwnerException if performing user is neither thread nor event owner")
+        public void whenDeletingThreadShouldThrowNotThreadOwnerExceptionIfPerformingUserIsNeitherThreadNorEventOwner() {
+            UUID threadId = testDataInitializer.setupThreadInEventByFirstUser(savedEventId);
+            testDataInitializer.addSecondUserToAttendees(savedEventId);
+            authHelper.setupSecurityContextForSecondUser();
+
+            var beforeOperation = persistenceQueries.threadState();
+
+            assertThatThrownBy(() -> threadService.deleteThreadInEvent(savedEventId, threadId))
+                    .isInstanceOf(NotThreadOwnerException.class);
+            assertThat(persistenceQueries.threadState())
+                    .as("Rejected operation must preserve committed rows and outbox")
+                    .isEqualTo(beforeOperation);
+        }
+
+        @Test
+        @DisplayName("When deleting thread should delete it even if the event has already happened")
+        public void whenDeletingThreadShouldDeleteItEvenIfTheEventHasAlreadyHappened() {
+            User firstUser = userRepository.findByEmail(UserConstants.FIRST_USER_EMAIL).orElseThrow(UserNotFoundException::new);
+            City city = cityRepository.findByExternalId(CitiesConstants.WARSAW_EXTERNAL_ID)
+                    .orElseGet(() -> cityRepository.saveAndFlush(CityTestBuilder.warsaw().id(null).build()));
+            UUID pastEventId = eventRepository.saveAndFlush(
+                    EventTestBuilder.pastEvent().id(null).city(city).owner(firstUser).build()).getId();
+            UUID threadId = testDataInitializer.setupThreadInEventByFirstUser(pastEventId);
+
+            authHelper.setupSecurityContextForFirstUser();
+            threadService.deleteThreadInEvent(pastEventId, threadId);
+
+            assertThat(threadRepository.findById(threadId)).isEmpty();
         }
     }
 }

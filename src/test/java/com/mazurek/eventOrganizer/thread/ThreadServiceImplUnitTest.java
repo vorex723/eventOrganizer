@@ -877,4 +877,191 @@ public class ThreadServiceImplUnitTest {
             verify(eventRepository, never()).save(any(Event.class));
         }
     }
+
+    @Nested
+    @DisplayName("Delete thread tests:")
+    class DeleteThreadTests {
+
+        private void setupSuccessfulDeleteMocks(User currentUser) {
+            when(eventRepository.existsById(EventConstants.FIRST_EVENT_ID)).thenReturn(true);
+            when(authenticationService.getCurrentUser()).thenReturn(currentUser);
+            when(eventRepository.isUserAttendeeOrOwner(currentUser.getId(), EventConstants.FIRST_EVENT_ID)).thenReturn(true);
+            when(threadRepository.findByIdAndEventId(ThreadConstants.FIRST_THREAD_ID, EventConstants.FIRST_EVENT_ID))
+                    .thenReturn(threadOptional);
+        }
+
+        @Test
+        @DisplayName("When deleting thread should delete it when performing user is the thread owner")
+        public void whenDeletingThreadShouldDeleteItWhenPerformingUserIsTheThreadOwner() {
+            setupSuccessfulDeleteMocks(firstUser);
+
+            threadService.deleteThreadInEvent(EventConstants.FIRST_EVENT_ID, ThreadConstants.FIRST_THREAD_ID);
+
+            verify(threadRepository, times(1)).delete(thread);
+            verify(threadRepository, never()).save(any(Thread.class));
+            verify(eventRepository, never()).save(any(Event.class));
+            verifyNoInteractions(notificationCommandService);
+        }
+
+        @Test
+        @DisplayName("When deleting thread should delete it when performing user is the event owner but not the thread owner")
+        public void whenDeletingThreadShouldDeleteItWhenPerformingUserIsTheEventOwnerButNotTheThreadOwner() {
+            Thread secondUserThread = ThreadTestBuilder.firstThread().owner(secondUser).event(event).build();
+            when(eventRepository.existsById(EventConstants.FIRST_EVENT_ID)).thenReturn(true);
+            when(authenticationService.getCurrentUser()).thenReturn(firstUser);
+            when(eventRepository.isUserAttendeeOrOwner(firstUser.getId(), EventConstants.FIRST_EVENT_ID)).thenReturn(true);
+            when(threadRepository.findByIdAndEventId(ThreadConstants.FIRST_THREAD_ID, EventConstants.FIRST_EVENT_ID))
+                    .thenReturn(Optional.of(secondUserThread));
+
+            threadService.deleteThreadInEvent(EventConstants.FIRST_EVENT_ID, ThreadConstants.FIRST_THREAD_ID);
+
+            verify(threadRepository, times(1)).delete(secondUserThread);
+            verifyNoInteractions(notificationCommandService);
+        }
+
+        @Test
+        @DisplayName("When deleting thread should delete it when performing user is the event owner and thread owner is null")
+        public void whenDeletingThreadShouldDeleteItWhenPerformingUserIsEventOwnerAndThreadOwnerIsNull() {
+            Thread orphanedThread = ThreadTestBuilder.firstThread().owner(null).event(event).build();
+            when(eventRepository.existsById(EventConstants.FIRST_EVENT_ID)).thenReturn(true);
+            when(authenticationService.getCurrentUser()).thenReturn(firstUser);
+            when(eventRepository.isUserAttendeeOrOwner(firstUser.getId(), EventConstants.FIRST_EVENT_ID)).thenReturn(true);
+            when(threadRepository.findByIdAndEventId(ThreadConstants.FIRST_THREAD_ID, EventConstants.FIRST_EVENT_ID))
+                    .thenReturn(Optional.of(orphanedThread));
+
+            threadService.deleteThreadInEvent(EventConstants.FIRST_EVENT_ID, ThreadConstants.FIRST_THREAD_ID);
+
+            verify(threadRepository, times(1)).delete(orphanedThread);
+            verifyNoInteractions(notificationCommandService);
+        }
+
+        @Test
+        @DisplayName("When deleting thread should delete it when performing user is the thread owner and event owner is null")
+        public void whenDeletingThreadShouldDeleteItWhenPerformingUserIsThreadOwnerAndEventOwnerIsNull() {
+            Event ownerlessEvent = EventTestBuilder.firstEvent().owner(null).city(cityWarsaw).build();
+            Thread threadOnOwnerlessEvent = ThreadTestBuilder.firstThread().owner(secondUser).event(ownerlessEvent).build();
+            when(eventRepository.existsById(EventConstants.FIRST_EVENT_ID)).thenReturn(true);
+            when(authenticationService.getCurrentUser()).thenReturn(secondUser);
+            when(eventRepository.isUserAttendeeOrOwner(secondUser.getId(), EventConstants.FIRST_EVENT_ID)).thenReturn(true);
+            when(threadRepository.findByIdAndEventId(ThreadConstants.FIRST_THREAD_ID, EventConstants.FIRST_EVENT_ID))
+                    .thenReturn(Optional.of(threadOnOwnerlessEvent));
+
+            threadService.deleteThreadInEvent(EventConstants.FIRST_EVENT_ID, ThreadConstants.FIRST_THREAD_ID);
+
+            verify(threadRepository, times(1)).delete(threadOnOwnerlessEvent);
+            verifyNoInteractions(notificationCommandService);
+        }
+
+        @Test
+        @DisplayName("When deleting thread should throw NotThreadOwnerException when thread owner is null and performing user is a non-owner attendee")
+        public void whenDeletingThreadShouldThrowNotThreadOwnerExceptionWhenThreadOwnerIsNullAndPerformingUserIsNonOwnerAttendee() {
+            Thread orphanedThread = ThreadTestBuilder.firstThread().owner(null).event(event).build();
+            when(eventRepository.existsById(EventConstants.FIRST_EVENT_ID)).thenReturn(true);
+            when(authenticationService.getCurrentUser()).thenReturn(secondUser);
+            when(eventRepository.isUserAttendeeOrOwner(secondUser.getId(), EventConstants.FIRST_EVENT_ID)).thenReturn(true);
+            when(threadRepository.findByIdAndEventId(ThreadConstants.FIRST_THREAD_ID, EventConstants.FIRST_EVENT_ID))
+                    .thenReturn(Optional.of(orphanedThread));
+
+            assertThatThrownBy(() -> threadService.deleteThreadInEvent(EventConstants.FIRST_EVENT_ID, ThreadConstants.FIRST_THREAD_ID))
+                    .isInstanceOf(NotThreadOwnerException.class);
+
+            verify(threadRepository, never()).delete(any(Thread.class));
+            verifyNoInteractions(notificationCommandService);
+        }
+
+        @Test
+        @DisplayName("When deleting thread should throw NotThreadOwnerException when both thread and event owners are null")
+        public void whenDeletingThreadShouldThrowNotThreadOwnerExceptionWhenBothThreadAndEventOwnersAreNull() {
+            Event ownerlessEvent = EventTestBuilder.firstEvent().owner(null).city(cityWarsaw).build();
+            Thread orphanedThread = ThreadTestBuilder.firstThread().owner(null).event(ownerlessEvent).build();
+            when(eventRepository.existsById(EventConstants.FIRST_EVENT_ID)).thenReturn(true);
+            when(authenticationService.getCurrentUser()).thenReturn(secondUser);
+            when(eventRepository.isUserAttendeeOrOwner(secondUser.getId(), EventConstants.FIRST_EVENT_ID)).thenReturn(true);
+            when(threadRepository.findByIdAndEventId(ThreadConstants.FIRST_THREAD_ID, EventConstants.FIRST_EVENT_ID))
+                    .thenReturn(Optional.of(orphanedThread));
+
+            assertThatThrownBy(() -> threadService.deleteThreadInEvent(EventConstants.FIRST_EVENT_ID, ThreadConstants.FIRST_THREAD_ID))
+                    .isInstanceOf(NotThreadOwnerException.class);
+
+            verify(threadRepository, never()).delete(any(Thread.class));
+            verifyNoInteractions(notificationCommandService);
+        }
+
+        @Test
+        @DisplayName("When deleting thread should throw EventNotFoundException if there is no event with given id")
+        public void whenDeletingThreadShouldThrowEventNotFoundExceptionIfThereIsNoEventWithGivenId() {
+            when(eventRepository.existsById(EventConstants.FIRST_EVENT_ID)).thenReturn(false);
+
+            assertThatThrownBy(() -> threadService.deleteThreadInEvent(EventConstants.FIRST_EVENT_ID, ThreadConstants.FIRST_THREAD_ID))
+                    .isInstanceOf(EventNotFoundException.class);
+
+            verify(threadRepository, never()).delete(any(Thread.class));
+            verifyNoInteractions(notificationCommandService);
+        }
+
+        @Test
+        @DisplayName("When deleting thread should throw NotEventAttendeeException if performing user does not attend event")
+        public void whenDeletingThreadShouldThrowNotEventAttendeeExceptionIfPerformingUserDoesNotAttendEvent() {
+            when(eventRepository.existsById(EventConstants.FIRST_EVENT_ID)).thenReturn(true);
+            when(authenticationService.getCurrentUser()).thenReturn(secondUser);
+            when(eventRepository.isUserAttendeeOrOwner(secondUser.getId(), EventConstants.FIRST_EVENT_ID)).thenReturn(false);
+
+            assertThatThrownBy(() -> threadService.deleteThreadInEvent(EventConstants.FIRST_EVENT_ID, ThreadConstants.FIRST_THREAD_ID))
+                    .isInstanceOf(NotEventAttendeeException.class);
+
+            verify(threadRepository, never()).delete(any(Thread.class));
+            verifyNoInteractions(notificationCommandService);
+        }
+
+        @Test
+        @DisplayName("When deleting thread should throw ThreadNotFoundInEventException if there is no thread with given id in event")
+        public void whenDeletingThreadShouldThrowThreadNotFoundInEventExceptionIfThereIsNoThreadWithGivenIdInEvent() {
+            when(eventRepository.existsById(EventConstants.FIRST_EVENT_ID)).thenReturn(true);
+            when(authenticationService.getCurrentUser()).thenReturn(firstUser);
+            when(eventRepository.isUserAttendeeOrOwner(firstUser.getId(), EventConstants.FIRST_EVENT_ID)).thenReturn(true);
+            when(threadRepository.findByIdAndEventId(ThreadConstants.FIRST_THREAD_ID, EventConstants.FIRST_EVENT_ID))
+                    .thenReturn(Optional.empty());
+
+            assertThatThrownBy(() -> threadService.deleteThreadInEvent(EventConstants.FIRST_EVENT_ID, ThreadConstants.FIRST_THREAD_ID))
+                    .isInstanceOf(ThreadNotFoundInEventException.class);
+
+            verify(threadRepository, never()).delete(any(Thread.class));
+            verifyNoInteractions(notificationCommandService);
+        }
+
+        @Test
+        @DisplayName("When deleting thread should throw NotThreadOwnerException if performing user is neither thread nor event owner")
+        public void whenDeletingThreadShouldThrowNotThreadOwnerExceptionIfPerformingUserIsNeitherThreadNorEventOwner() {
+            Thread secondUserThread = ThreadTestBuilder.firstThread().owner(firstUser).event(event).build();
+            when(eventRepository.existsById(EventConstants.FIRST_EVENT_ID)).thenReturn(true);
+            when(authenticationService.getCurrentUser()).thenReturn(secondUser);
+            when(eventRepository.isUserAttendeeOrOwner(secondUser.getId(), EventConstants.FIRST_EVENT_ID)).thenReturn(true);
+            when(threadRepository.findByIdAndEventId(ThreadConstants.FIRST_THREAD_ID, EventConstants.FIRST_EVENT_ID))
+                    .thenReturn(Optional.of(secondUserThread));
+
+            assertThatThrownBy(() -> threadService.deleteThreadInEvent(EventConstants.FIRST_EVENT_ID, ThreadConstants.FIRST_THREAD_ID))
+                    .isInstanceOf(NotThreadOwnerException.class);
+
+            verify(threadRepository, never()).delete(any(Thread.class));
+            verifyNoInteractions(notificationCommandService);
+        }
+
+        @Test
+        @DisplayName("When deleting thread should delete it even if the event has already happened")
+        public void whenDeletingThreadShouldDeleteItEvenIfTheEventHasAlreadyHappened() {
+            Event pastEvent = EventTestBuilder.pastEvent().owner(firstUser).city(cityWarsaw).build();
+            Thread pastThread = ThreadTestBuilder.firstThread().owner(secondUser).event(pastEvent).build();
+
+            when(eventRepository.existsById(EventConstants.PAST_EVENT_ID)).thenReturn(true);
+            when(authenticationService.getCurrentUser()).thenReturn(secondUser);
+            when(eventRepository.isUserAttendeeOrOwner(secondUser.getId(), EventConstants.PAST_EVENT_ID)).thenReturn(true);
+            when(threadRepository.findByIdAndEventId(ThreadConstants.FIRST_THREAD_ID, EventConstants.PAST_EVENT_ID))
+                    .thenReturn(Optional.of(pastThread));
+
+            threadService.deleteThreadInEvent(EventConstants.PAST_EVENT_ID, ThreadConstants.FIRST_THREAD_ID);
+
+            verify(threadRepository, times(1)).delete(pastThread);
+            verifyNoInteractions(notificationCommandService);
+        }
+    }
 }

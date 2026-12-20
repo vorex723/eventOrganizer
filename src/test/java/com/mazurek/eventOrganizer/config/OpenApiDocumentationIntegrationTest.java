@@ -164,6 +164,9 @@ class OpenApiDocumentationIntegrationTest {
         assertSuccessResponse(openApi, "/api/v1/events/{eventId}/attendees", "get", "200");
         assertSuccessResponse(openApi, "/api/v1/events/{eventId}/attend", "post", "204");
         assertSuccessResponse(openApi, "/api/v1/events/{eventId}/attend", "delete", "204");
+        assertSuccessResponse(openApi, "/api/v1/events/{eventId}/files/{fileId}", "delete", "204");
+        assertSuccessResponse(openApi, "/api/v1/events/{eventId}/threads/{threadId}", "delete", "204");
+        assertSuccessResponse(openApi, "/api/v1/events/{eventId}/threads/{threadId}/replies/{replyId}", "delete", "204");
         assertSuccessResponse(openApi, "/api/v1/events/{eventId}/threads", "post", "201");
         assertSuccessResponse(openApi, "/api/v1/events/{eventId}/threads/{threadId}/replies", "post", "201");
 

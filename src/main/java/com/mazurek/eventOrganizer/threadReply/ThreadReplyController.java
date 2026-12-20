@@ -3,6 +3,7 @@ package com.mazurek.eventOrganizer.threadReply;
 import com.mazurek.eventOrganizer.threadReply.dto.ThreadReplyCreateDto;
 import com.mazurek.eventOrganizer.threadReply.dto.ThreadReplyDto;
 import com.mazurek.eventOrganizer.threadReply.dto.ThreadReplyPageDto;
+import io.swagger.v3.oas.annotations.Operation;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpStatus;
@@ -34,6 +35,17 @@ public class ThreadReplyController {
                                                               @Valid @RequestBody ThreadReplyCreateDto threadReplyCreateDto)
     {
         return ResponseEntity.ok().body(threadReplyService.updateThreadReplyInEventThread(threadReplyCreateDto, eventId, threadId, replyId));
+    }
+
+    @Operation(summary = "Delete a reply from a thread")
+    @DeleteMapping("/{eventId}/threads/{threadId}/replies/{replyId}")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    public ResponseEntity<Void> deleteReplyInThread(@PathVariable("eventId") UUID eventId,
+                                                    @PathVariable("threadId") UUID threadId,
+                                                    @PathVariable("replyId") UUID replyId)
+    {
+        threadReplyService.deleteThreadReplyInEventThread(eventId, threadId, replyId);
+        return ResponseEntity.noContent().build();
     }
 
     @GetMapping("/{eventId}/threads/{threadId}/replies")

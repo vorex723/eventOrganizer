@@ -32,4 +32,25 @@ public interface ThreadRepository extends JpaRepository<Thread, UUID> {
             @Param("threadId") UUID threadId,
             @Param("activity") java.time.Instant activity
     );
+
+    /**
+     * Counterpart of {@link #incrementReplyCountAndAdvanceLastActivity}: decrements the reply
+     * count (never below zero) and recomputes {@code lastActivity} from the remaining replies,
+     * falling back to the thread creation date when no replies remain. Must be called after the
+     * deleted reply has been removed/flushed so the subquery excludes it.
+     */
+    @Modifying(flushAutomatically = true)
+    @Query("""
+            UPDATE Thread thread
+            SET thread.replyCount = GREATEST(thread.replyCount - 1, 0),
+                thread.lastActivity = COALESCE(
+                    (SELECT MAX(r.replyDate) FROM ThreadReply r WHERE r.thread.id = :threadId),
+                    thread.createDate
+                ),
+                thread.version = thread.version + 1
+            WHERE thread.id = :threadId
+            """)
+    int decrementReplyCountAndRecomputeLastActivity(
+            @Param("threadId") UUID threadId
+    );
 }

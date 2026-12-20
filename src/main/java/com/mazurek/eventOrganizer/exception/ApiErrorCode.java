@@ -55,6 +55,7 @@ public final class ApiErrorCode {
     public static final String FILE_TYPE_NOT_ALLOWED = "FILE_TYPE_NOT_ALLOWED";
     public static final String EVENT_FILE_QUOTA_EXCEEDED = "EVENT_FILE_QUOTA_EXCEEDED";
     public static final String FILE_NOT_FOUND_IN_EVENT = "FILE_NOT_FOUND_IN_EVENT";
+    public static final String NOT_FILE_OWNER = "NOT_FILE_OWNER";
 
     public static final String THREAD_NOT_FOUND_IN_EVENT = "THREAD_NOT_FOUND_IN_EVENT";
     public static final String REPLY_NOT_FOUND_IN_THREAD = "REPLY_NOT_FOUND_IN_THREAD";

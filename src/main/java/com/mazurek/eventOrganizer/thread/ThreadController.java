@@ -4,6 +4,7 @@ import com.mazurek.eventOrganizer.common.SortDirection;
 import com.mazurek.eventOrganizer.thread.dto.ThreadCreateDto;
 import com.mazurek.eventOrganizer.thread.dto.ThreadDto;
 import com.mazurek.eventOrganizer.thread.dto.ThreadOverviewPageDto;
+import io.swagger.v3.oas.annotations.Operation;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpStatus;
@@ -40,6 +41,16 @@ public class ThreadController {
                                                             @Valid @RequestBody ThreadCreateDto threadCreateDto)
     {
         return ResponseEntity.status(HttpStatus.CREATED).body(threadService.createThreadInEvent(threadCreateDto, eventId));
+    }
+
+    @Operation(summary = "Delete a thread from an event")
+    @DeleteMapping("/{eventId}/threads/{threadId}")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    public ResponseEntity<Void> deleteThreadInEvent(@PathVariable("eventId") UUID eventId,
+                                                    @PathVariable("threadId") UUID threadId)
+    {
+        threadService.deleteThreadInEvent(eventId, threadId);
+        return ResponseEntity.noContent().build();
     }
 
     @PutMapping("/{eventId}/threads/{threadId}")

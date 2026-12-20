@@ -104,6 +104,31 @@ public class ThreadReplyServiceImpl implements ThreadReplyService {
     }
 
     @Transactional
+    @Override
+    public void deleteThreadReplyInEventThread(UUID eventId, UUID threadId, UUID threadReplyId) {
+        if (!eventRepository.existsById(eventId))
+            throw new EventNotFoundException();
+
+        User currentUser = authenticationService.getCurrentUser();
+
+        if (!eventRepository.isUserAttendeeOrOwner(currentUser.getId(), eventId))
+            throw new NotEventAttendeeException();
+
+        Thread thread = threadRepository.findByIdAndEventId(threadId, eventId)
+                .orElseThrow(ThreadNotFoundInEventException::new);
+
+        ThreadReply threadReply = threadReplyRepository.findByIdAndThreadId(threadReplyId, threadId)
+                .orElseThrow(ReplyNotFoundInThreadException::new);
+
+        if (!threadReply.isReplier(currentUser) && !currentUser.equals(thread.getEvent().getOwner()))
+            throw new NotThreadReplyOwnerException();
+
+        threadReplyRepository.delete(threadReply);
+        threadReplyRepository.flush();
+        threadRepository.decrementReplyCountAndRecomputeLastActivity(threadId);
+    }
+
+    @Transactional
 
     @Override
     public ThreadReplyPageDto getRepliesInEventThread(UUID eventId, UUID threadId, int pageNumber) {

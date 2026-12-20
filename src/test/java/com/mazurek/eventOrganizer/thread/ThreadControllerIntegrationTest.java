@@ -49,6 +49,7 @@ import java.util.stream.IntStream;
 import static com.mazurek.eventOrganizer.testData.TestConstants.*;
 import static com.mazurek.eventOrganizer.testData.TestFailureHelper.requirePresent;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
@@ -126,6 +127,12 @@ public class ThreadControllerIntegrationTest {
     }
 
     private String updateThreadEndpoint(UUID eventId, UUID threadId) {
+        return ApiConstants.EVENT_THREAD_BY_ID_URL
+                .replace("{eventId}", eventId.toString())
+                .replace("{threadId}", threadId.toString());
+    }
+
+    private String deleteThreadEndpoint(UUID eventId, UUID threadId) {
         return ApiConstants.EVENT_THREAD_BY_ID_URL
                 .replace("{eventId}", eventId.toString())
                 .replace("{threadId}", threadId.toString());
@@ -1259,6 +1266,145 @@ public class ThreadControllerIntegrationTest {
                     .isEqualTo(beforeRead);
             assertThat(firstPageThreadIds).containsExactlyElementsOf(expectedIds.subList(0, PaginationConstants.DEFAULT_PAGE_SIZE));
             assertThat(secondPageThreadIds).containsExactlyElementsOf(expectedIds.subList(PaginationConstants.DEFAULT_PAGE_SIZE, expectedIds.size()));
+        }
+    }
+
+    @Nested
+    @DisplayName("Delete thread tests: DELETE /api/v1/events/{eventId}/threads/{threadId}")
+    class DeleteThreadInEventTests {
+
+        @Test
+        @DisplayName("When deleting thread should return HTTP 401 Unauthorized if there is no Authorization header")
+        public void whenDeletingThreadShouldReturnUnauthorizedIfThereIsNoAuthorizationHeader() throws Exception {
+            UUID savedThreadId = testDataInitializer.setupThreadInEventByFirstUser(savedEventId);
+            var beforeWrite = persistenceQueries.threadState();
+
+            mockMvc.perform(delete(deleteThreadEndpoint(savedEventId, savedThreadId)))
+                    .andExpect(status().isUnauthorized())
+                    .andExpect(jsonPath("$.code").value(ApiErrorCode.AUTHENTICATION_REQUIRED));
+
+            assertThat(persistenceQueries.threadState())
+                    .as("Rejected request must preserve persisted state")
+                    .isEqualTo(beforeWrite);
+        }
+
+        @Test
+        @DisplayName("When deleting thread should return HTTP 204 No Content when performing user is the thread owner")
+        public void whenDeletingThreadShouldReturnNoContentWhenPerformingUserIsTheThreadOwner() throws Exception {
+            UUID savedThreadId = testDataInitializer.setupThreadInEventByFirstUser(savedEventId);
+
+            mockMvc.perform(delete(deleteThreadEndpoint(savedEventId, savedThreadId))
+                            .header(ApiConstants.AUTHORIZATION_HEADER, firstUserJwt))
+                    .andExpect(status().isNoContent());
+
+            assertThat(threadRepository.findById(savedThreadId)).isEmpty();
+            mockMvc.perform(get(getThreadEndpoint(savedEventId, savedThreadId))
+                            .header(ApiConstants.AUTHORIZATION_HEADER, firstUserJwt))
+                    .andExpect(status().isNotFound())
+                    .andExpect(jsonPath("$.code").value(ApiErrorCode.THREAD_NOT_FOUND_IN_EVENT));
+        }
+
+        @Test
+        @DisplayName("When deleting thread should return HTTP 204 No Content when performing user is the event owner")
+        public void whenDeletingThreadShouldReturnNoContentWhenPerformingUserIsTheEventOwner() throws Exception {
+            addSecondUserAsEventAttendee(savedEventId);
+            UUID savedThreadId = testDataInitializer.setupThreadInEventBySecondUser(savedEventId);
+
+            mockMvc.perform(delete(deleteThreadEndpoint(savedEventId, savedThreadId))
+                            .header(ApiConstants.AUTHORIZATION_HEADER, firstUserJwt))
+                    .andExpect(status().isNoContent());
+
+            assertThat(threadRepository.findById(savedThreadId)).isEmpty();
+            mockMvc.perform(get(getThreadEndpoint(savedEventId, savedThreadId))
+                            .header(ApiConstants.AUTHORIZATION_HEADER, firstUserJwt))
+                    .andExpect(status().isNotFound())
+                    .andExpect(jsonPath("$.code").value(ApiErrorCode.THREAD_NOT_FOUND_IN_EVENT));
+        }
+
+        @Test
+        @DisplayName("When deleting thread should return HTTP 404 Not Found if event does not exist")
+        public void whenDeletingThreadShouldReturnNotFoundIfEventDoesNotExist() throws Exception {
+            UUID savedThreadId = testDataInitializer.setupThreadInEventByFirstUser(savedEventId);
+            var beforeWrite = persistenceQueries.threadState();
+
+            mockMvc.perform(delete(deleteThreadEndpoint(EventConstants.NOT_EXISTING_EVENT_ID, savedThreadId))
+                            .header(ApiConstants.AUTHORIZATION_HEADER, firstUserJwt))
+                    .andExpect(status().isNotFound())
+                    .andExpect(jsonPath("$.code").value(ApiErrorCode.EVENT_NOT_FOUND))
+                    .andExpect(jsonPath("$.message").value(EventNotFoundException.DEFAULT_MESSAGE));
+
+            assertThat(persistenceQueries.threadState())
+                    .as("Rejected request must preserve persisted state")
+                    .isEqualTo(beforeWrite);
+        }
+
+        @Test
+        @DisplayName("When deleting thread should return HTTP 404 Not Found if thread does not exist in event")
+        public void whenDeletingThreadShouldReturnNotFoundIfThreadDoesNotExistInEvent() throws Exception {
+            var beforeWrite = persistenceQueries.threadState();
+
+            mockMvc.perform(delete(deleteThreadEndpoint(savedEventId, ThreadConstants.NOT_EXISTING_THREAD_ID))
+                            .header(ApiConstants.AUTHORIZATION_HEADER, firstUserJwt))
+                    .andExpect(status().isNotFound())
+                    .andExpect(jsonPath("$.code").value(ApiErrorCode.THREAD_NOT_FOUND_IN_EVENT))
+                    .andExpect(jsonPath("$.message").value(ThreadNotFoundInEventException.DEFAULT_MESSAGE));
+
+            assertThat(persistenceQueries.threadState())
+                    .as("Rejected request must preserve persisted state")
+                    .isEqualTo(beforeWrite);
+        }
+
+        @Test
+        @DisplayName("When deleting thread should return HTTP 404 Not Found if thread belongs to a different event")
+        public void whenDeletingThreadShouldReturnNotFoundIfThreadBelongsToDifferentEvent() throws Exception {
+            UUID secondEventId = testDataInitializer.setupEventByFirstUser();
+            UUID savedThreadId = testDataInitializer.setupThreadInEventByFirstUser(secondEventId);
+            var beforeWrite = persistenceQueries.threadState();
+
+            mockMvc.perform(delete(deleteThreadEndpoint(savedEventId, savedThreadId))
+                            .header(ApiConstants.AUTHORIZATION_HEADER, firstUserJwt))
+                    .andExpect(status().isNotFound())
+                    .andExpect(jsonPath("$.code").value(ApiErrorCode.THREAD_NOT_FOUND_IN_EVENT))
+                    .andExpect(jsonPath("$.message").value(ThreadNotFoundInEventException.DEFAULT_MESSAGE));
+
+            assertThat(persistenceQueries.threadState())
+                    .as("Rejected request must preserve persisted state")
+                    .isEqualTo(beforeWrite);
+        }
+
+        @Test
+        @DisplayName("When deleting thread should return HTTP 403 Forbidden if performing user is not attending event")
+        public void whenDeletingThreadShouldReturnForbiddenIfPerformingUserIsNotAttendingEvent() throws Exception {
+            UUID savedThreadId = testDataInitializer.setupThreadInEventByFirstUser(savedEventId);
+            var beforeWrite = persistenceQueries.threadState();
+
+            mockMvc.perform(delete(deleteThreadEndpoint(savedEventId, savedThreadId))
+                            .header(ApiConstants.AUTHORIZATION_HEADER, secondUserJwt))
+                    .andExpect(status().isForbidden())
+                    .andExpect(jsonPath("$.code").value(ApiErrorCode.NOT_EVENT_ATTENDEE))
+                    .andExpect(jsonPath("$.message").value(NotEventAttendeeException.DEFAULT_MESSAGE));
+
+            assertThat(persistenceQueries.threadState())
+                    .as("Rejected request must preserve persisted state")
+                    .isEqualTo(beforeWrite);
+        }
+
+        @Test
+        @DisplayName("When deleting thread should return HTTP 403 Forbidden if performing user is neither thread nor event owner")
+        public void whenDeletingThreadShouldReturnForbiddenIfPerformingUserIsNeitherThreadNorEventOwner() throws Exception {
+            UUID savedThreadId = testDataInitializer.setupThreadInEventByFirstUser(savedEventId);
+            addSecondUserAsEventAttendee(savedEventId);
+            var beforeWrite = persistenceQueries.threadState();
+
+            mockMvc.perform(delete(deleteThreadEndpoint(savedEventId, savedThreadId))
+                            .header(ApiConstants.AUTHORIZATION_HEADER, secondUserJwt))
+                    .andExpect(status().isForbidden())
+                    .andExpect(jsonPath("$.code").value(ApiErrorCode.NOT_THREAD_OWNER))
+                    .andExpect(jsonPath("$.message").value(NotThreadOwnerException.MESSAGE));
+
+            assertThat(persistenceQueries.threadState())
+                    .as("Rejected request must preserve persisted state")
+                    .isEqualTo(beforeWrite);
         }
     }
 

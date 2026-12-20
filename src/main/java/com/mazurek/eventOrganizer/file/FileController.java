@@ -75,6 +75,16 @@ public class FileController {
     }
 
 
+    @Operation(summary = "Delete a file from an event")
+    @DeleteMapping("/{eventId}/files/{fileId}")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    public ResponseEntity<Void> deleteFileFromEvent(@PathVariable("eventId") UUID eventId,
+                                                    @PathVariable("fileId") UUID fileId)
+    {
+        fileService.deleteFileById(fileId, eventId);
+        return ResponseEntity.noContent().build();
+    }
+
     @GetMapping("/{eventId}/files/{fileId}/data")
     @Operation(summary = "Download event file data", description = "Returns binary data using the uploaded file's original media type.")
     @ApiResponse(
